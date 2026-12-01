@@ -39,9 +39,10 @@ export async function GET(request: NextRequest) {
       signal: AbortSignal.timeout(10000),
     });
     if (!userResponse.ok) return fail("github_profile_failed");
-    const user = await userResponse.json() as { login: string; name?: string | null; avatar_url?: string | null };
+    const user = await userResponse.json() as { id: number; login: string; name?: string | null; avatar_url?: string | null };
+    if (!Number.isSafeInteger(user.id) || user.id <= 0) return fail("github_profile_failed");
     const response = NextResponse.redirect(appUrl);
-    response.cookies.set(SESSION_COOKIE, sealSession({ accessToken: tokenData.access_token, login: user.login, name: user.name, avatarUrl: user.avatar_url }), {
+    response.cookies.set(SESSION_COOKIE, sealSession({ accessToken: tokenData.access_token, login: user.login, githubId: user.id, expiresAt: Date.now() + 8 * 60 * 60 * 1000, name: user.name, avatarUrl: user.avatar_url }), {
       httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 60 * 60 * 8,
     });
     response.cookies.delete(OAUTH_STATE_COOKIE);

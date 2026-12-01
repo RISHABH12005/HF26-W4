@@ -10,3 +10,8 @@ coverage
 *.log
 .DS_Store
 .vercel
+
+*.tsbuildinfo
+supabase/.temp/
+
+next-env.d.ts

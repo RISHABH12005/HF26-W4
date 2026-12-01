@@ -26,7 +26,7 @@ I interpreted the Ghost in the Machine theme as giving developers an intelligent
 
 ## Code
 
-**GitHub Repository:** [https://github.com/RISHABH12005/Ghost-Machine](https://github.com/RISHABH12005/Ghost-Machine)
+**GitHub Repository:** [https://github.com/RISHABH12005/HF26-W4](https://github.com/RISHABH12005/HF26-W4)
 
 The project is open source. You can explore the implementation, inspect the API routes and contribute improvements.
 
@@ -75,3 +75,18 @@ See [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) for the folder map an
 ## Database Configuration
 
 Set `SUPABASE_DATABASE_URL` in the Render environment to the Supabase PostgreSQL **Session Pooler** URI (port `5432`). It is a server-only secret. Do not expose it through a `NEXT_PUBLIC_` variable or commit it to the repository. The workspace API uses a private PostgreSQL connection; the public Data API does not need access to the workspace table.
+
+## Personal Ollama API keys
+
+RepoPilot uses **Bring Your Own Key (BYOK)** for all AI features. Sign in with GitHub, open Settings, and enter an [Ollama Cloud API key](https://ollama.com/settings/keys). The app validates it against Ollama before saving. Replace or remove it at any time; it is never displayed again. Your own Ollama limits and charges apply. AI is unavailable without a personal key; there is no shared-key fallback.
+
+### Production setup
+
+1. Make sure the existing Supabase database is active. Apply `supabase/migrations/20261201070306_create_private_ollama_credentials.sql` using the Supabase SQL editor or migration tooling before deploying.
+2. In Render, create a new server-only environment variable `API_KEY_ENCRYPTION_SECRET` with a securely generated value (`openssl rand -base64 32`). Keep it stable and separate from `AUTH_SECRET`; never put it in source control or a browser-facing variable. Back it up securely. Changing it without re-encrypting stored records requires users to reconnect their keys.
+3. Preserve existing GitHub OAuth/database settings. Set `APP_ORIGIN` to the production HTTPS origin if it is not already provided by Render or the OAuth redirect setting. Deploy the code, then remove the obsolete shared `OLLAMA_API_KEY` from Render and revoke that key in Ollama.
+4. Existing users must sign out and sign in again once to obtain a session containing their immutable GitHub numeric ID and server-checked expiry.
+
+### Security boundaries
+
+API keys are encrypted with AES-256-GCM, a fresh 96-bit nonce, and authenticated account-bound data. PostgreSQL TLS must verify the server certificate. Only ciphertext is written to a private PostgreSQL schema; browser/Data API roles cannot access it. Requests derive account identity from the encrypted HttpOnly session, require same-origin JSON for mutations and AI calls, and never return plaintext keys. Provider requests use fixed HTTPS endpoints, reject redirects, and do not relay raw upstream error bodies. The application needs access to the decrypted key in memory to call Ollama, so a compromised server, malicious browser extension, or stolen session remains a risk. Removing a key in RepoPilot does not revoke it with Ollama; revoke it at Ollama if compromised. Use a trusted browser and do not share keys.
