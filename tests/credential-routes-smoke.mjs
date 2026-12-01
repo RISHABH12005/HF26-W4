@@ -20,6 +20,8 @@ async function request(path, method, expected, options = {}) {
   assert.ok(!(await response.text()).includes("test-only-not-a-real-api-key"));
   return response;
 }
+const readiness = await request("/api/health", "GET", 503);
+assert.match(readiness.headers.get("cache-control"), /no-store/);
 for (const method of ["GET", "PUT", "DELETE"]) {
   const response = await request(settings, method, 401);
   assert.match(response.headers.get("cache-control"), /no-store/);
