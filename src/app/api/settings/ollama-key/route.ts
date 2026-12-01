@@ -3,11 +3,18 @@ import { credentialAccount, credentialResponse, credentialStatus, isCredentialMu
 
 export const dynamic = "force-dynamic";
 
+// Avoid logging raw errors, connection strings, request bodies or provider credentials.
+function storageFailure(operation: string, error: unknown) {
+  const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^[A-Z0-9_]{1,80}$/.test(error.code)
+    ? error.code : "UNAVAILABLE";
+  console.warn("[ollama-key] storage failure", { operation, code });
+}
+
 export async function GET(request: NextRequest) {
   const account = credentialAccount(request);
   if (!account) return credentialResponse({ error: "Sign out and sign in again to manage your API key." }, 401);
   try { return credentialResponse(await credentialStatus(account)); }
-  catch { return credentialResponse({ error: "Credential storage is temporarily unavailable." }, 503); }
+  catch (error) { storageFailure("GET", error); return credentialResponse({ error: "Credential storage is temporarily unavailable." }, 503); }
 }
 
 export async function PUT(request: NextRequest) {
@@ -39,10 +46,15 @@ export async function PUT(request: NextRequest) {
       redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
     });
     if (response.status === 401 || response.status === 403) return credentialResponse({ error: "Ollama rejected this API key. Check it and try again." }, 400);
+    if (response.status === 429) return credentialResponse({ error: "Ollama is rate limiting verification. Try again shortly." }, 429);
     if (!response.ok) return credentialResponse({ error: "Ollama could not verify the key. Try again later." }, 502);
-    await saveCredential(account, apiKey);
+    try { await saveCredential(account, apiKey); }
+    catch (error) {
+      storageFailure("PUT", error);
+      return credentialResponse({ error: "Ollama accepted your key, but secure storage is temporarily unavailable. Try again." }, 503);
+    }
     return credentialResponse({ configured: true });
-  } catch { return credentialResponse({ error: "Could not verify or save the API key. Try again later." }, 503); }
+  } catch { return credentialResponse({ error: "Could not reach Ollama to verify this API key. Try again later." }, 503); }
 }
 
 export async function DELETE(request: NextRequest) {
@@ -50,5 +62,5 @@ export async function DELETE(request: NextRequest) {
   if (!account) return credentialResponse({ error: "Sign out and sign in again to manage your API key." }, 401);
   if (!isCredentialMutation(request)) return credentialResponse({ error: "Cross-origin updates are not allowed." }, 403);
   try { await removeCredential(account); return credentialResponse({ configured: false }); }
-  catch { return credentialResponse({ error: "Could not remove the API key. Try again later." }, 503); }
+  catch (error) { storageFailure("DELETE", error); return credentialResponse({ error: "Could not remove the API key. Try again later." }, 503); }
 }

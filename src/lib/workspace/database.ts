@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import { databaseTlsOptions } from "./database-tls";
 
 export type AiUsageKind = "chats" | "summaries" | "organization";
 export type AiUsage = { total: number; chats: number; summaries: number; organization: number };
@@ -14,7 +15,7 @@ export function getWorkspaceSql() {
   sqlClient = postgres(connectionString, {
     max: 2,
     prepare: false,
-    ssl: "verify-full",
+    ssl: databaseTlsOptions(connectionString),
     connect_timeout: 15,
     idle_timeout: 20,
     connection: { application_name: "ghost-machine" },

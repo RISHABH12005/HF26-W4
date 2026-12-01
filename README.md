@@ -74,7 +74,7 @@ See [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) for the folder map an
 
 ## Database Configuration
 
-Set `SUPABASE_DATABASE_URL` in the Render environment to the Supabase PostgreSQL **Session Pooler** URI (port `5432`). It is a server-only secret. Do not expose it through a `NEXT_PUBLIC_` variable or commit it to the repository. The workspace API uses a private PostgreSQL connection; the public Data API does not need access to the workspace table.
+Set `SUPABASE_DATABASE_URL` in the Render environment to the Supabase PostgreSQL **Session Pooler** URI (port `5432`). It is a server-only secret. Do not expose it through a `NEXT_PUBLIC_` variable or commit it to the repository. The workspace API uses a private PostgreSQL connection; the public Data API does not need access to the workspace table. TLS verifies the Supabase server hostname and certificate chain using the bundled public Supabase Root 2021 CA. For a CA rotation, set the official replacement PEM as the optional server-only `SUPABASE_CA_CERT`; never disable certificate checking. The generic `/api/health` endpoint returns HTTP 200 only when database reads, credential write permissions and encryption configuration are ready.
 
 ## Personal Ollama API keys
 
