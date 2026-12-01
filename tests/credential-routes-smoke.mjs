@@ -6,8 +6,8 @@ const origin = process.env.APP_ORIGIN;
 assert.ok(origin && process.env.AUTH_SECRET, "Test server must use the same test AUTH_SECRET and APP_ORIGIN.");
 const cookie = session => `${SESSION_COOKIE}=${sealSession(session)}`;
 const account = { accessToken: "test-only", login: "test-user", githubId: 123, expiresAt: Date.now() + 60000 };
-const settings = "/api/settings/ollama-key";
-const aiRoutes = ["/api/settings/ollama-usage", "/api/ai/chat", "/api/ai/repository-summary", "/api/ai/organize-repositories"];
+const settings = "/api/settings/ai";
+const aiRoutes = ["/api/ai/chat", "/api/ai/repository-summary", "/api/ai/organize-repositories"];
 
 async function request(path, method, expected, options = {}) {
   const response = await fetch(server + path, {
@@ -22,7 +22,7 @@ async function request(path, method, expected, options = {}) {
 }
 const readiness = await request("/api/health", "GET", 503);
 assert.match(readiness.headers.get("cache-control"), /no-store/);
-for (const method of ["GET", "PUT", "DELETE"]) {
+for (const method of ["GET", "PUT", "POST", "DELETE"]) {
   const response = await request(settings, method, 401);
   assert.match(response.headers.get("cache-control"), /no-store/);
 }
@@ -30,6 +30,10 @@ const headers = { Cookie: cookie(account), Origin: origin };
 await request(settings, "PUT", 403, { headers: { ...headers, Origin: "https://evil.example" } });
 await request(settings, "DELETE", 403, { headers: { Cookie: cookie(account) } });
 await request(settings, "PUT", 400, { headers, body: { apiKey: "bad" } });
+await request(settings,"PUT",400,{headers,body:{provider:"https://evil.example",apiKey:"test-only-not-a-real-api-key"}});
+await request(settings,"POST",403,{headers:{...headers,Origin:"https://evil.example"}});
+await request(settings,"POST",503,{headers,body:{action:"discover"}});
+await request("/api/settings/ollama-usage","POST",410,{headers});
 await request(settings, "GET", 401, { headers: { Cookie: cookie({ accessToken: "test-only", login: "test-user" }) } });
 for (const path of aiRoutes) {
   await request(path, "POST", 401);

@@ -198,6 +198,7 @@ export async function DELETE(request: NextRequest) {
         updated_at = now()
     `;
     await clearAllWorkspaceAiChats(session.login);
+    if (session.githubId) await sql`DELETE FROM repopilot_private.ai_model_usage WHERE github_id = ${session.githubId}`;
     console.info("[workspace] DELETE cleared", JSON.stringify({ operation: "DELETE", chatHistoryCleared: true }));
     return NextResponse.json({ cleared: true }, { headers: responseHeaders() });
   } catch (error) {

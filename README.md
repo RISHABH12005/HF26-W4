@@ -39,10 +39,10 @@ I built RepoPilot using a modern web application stack:
 - **Tailwind CSS** for responsive styling.
 - **Supabase PostgreSQL** for per-account workspace state, connected server-side through the Session Pooler.
 - **GitHub API and GraphQL API** for repository information, contributions, issues, pull requests and workflow activity.
-- **Ollama Cloud** for AI-powered repository analysis.
+- **Personal AI provider APIs** for AI-powered repository analysis.
 - **Gemma 4 (31B)** as the model used for generating repository summaries in the demonstrated configuration.
 
-The application collects relevant GitHub metadata and sends it to the Ollama Cloud model for analysis. The model generates project overviews, identifies potential risks and recommends actions.
+The application collects relevant GitHub metadata and sends it to the selected personal AI model for analysis. The model generates project overviews, identifies potential risks and recommends actions.
 
 An important design decision is that repository summaries use GitHub metadata rather than sending entire source-code repositories to the model.
 
@@ -76,9 +76,9 @@ See [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) for the folder map an
 
 Set `SUPABASE_DATABASE_URL` in the Render environment to the Supabase PostgreSQL **Session Pooler** URI (port `5432`). It is a server-only secret. Do not expose it through a `NEXT_PUBLIC_` variable or commit it to the repository. The workspace API uses a private PostgreSQL connection; the public Data API does not need access to the workspace table. TLS verifies the Supabase server hostname and certificate chain using the bundled public Supabase Root 2021 CA. For a CA rotation, set the official replacement PEM as the optional server-only `SUPABASE_CA_CERT`; never disable certificate checking. The generic `/api/health` endpoint returns HTTP 200 only when database reads, credential write permissions and encryption configuration are ready.
 
-## Personal Ollama API keys
+## Personal AI provider keys
 
-RepoPilot uses **Bring Your Own Key (BYOK)** for all AI features. Sign in with GitHub, open Settings, and enter an [Ollama Cloud API key](https://ollama.com/settings/keys). The app validates it against Ollama before saving. Replace or remove it at any time; it is never displayed again. Your own Ollama limits and charges apply. AI is unavailable without a personal key; there is no shared-key fallback.
+RepoPilot uses **Bring Your Own Key (BYOK)** for all AI features. Sign in with GitHub, open Settings, choose an AI provider, and enter your own provider API key. The app validates it before saving; test and select a text model to enable AI features. Replace or remove the key at any time; it is never displayed again. Your provider limits and charges apply. AI is unavailable without a personal key; there is no shared-key fallback.
 
 ### Production setup
 
@@ -89,8 +89,8 @@ RepoPilot uses **Bring Your Own Key (BYOK)** for all AI features. Sign in with G
 
 ### Security boundaries
 
-API keys are encrypted with AES-256-GCM, a fresh 96-bit nonce, and authenticated account-bound data. PostgreSQL TLS must verify the server certificate. Only ciphertext is written to a private PostgreSQL schema; browser/Data API roles cannot access it. Requests derive account identity from the encrypted HttpOnly session, require same-origin JSON for mutations and AI calls, and never return plaintext keys. Provider requests use fixed HTTPS endpoints, reject redirects, and do not relay raw upstream error bodies. The application needs access to the decrypted key in memory to call Ollama, so a compromised server, malicious browser extension, or stolen session remains a risk. Removing a key in RepoPilot does not revoke it with Ollama; revoke it at Ollama if compromised. Use a trusted browser and do not share keys.
+API keys are encrypted with AES-256-GCM, a fresh 96-bit nonce, and authenticated account-bound data. PostgreSQL TLS must verify the server certificate. Only ciphertext is written to a private PostgreSQL schema; browser/Data API roles cannot access it. Requests derive account identity from the encrypted HttpOnly session, require same-origin JSON for mutations and AI calls, and never return plaintext keys. Provider requests use fixed HTTPS endpoints, reject redirects, and do not relay raw upstream error bodies. The application needs access to the decrypted key in memory to call Ollama, so a compromised server, malicious browser extension, or stolen session remains a risk. Removing a key in RepoPilot does not revoke it with the provider; revoke it there if compromised. Use a trusted browser and do not share keys.
 
-### Ollama model usage and credits
+### Model selection and usage
 
-After connecting a personal key, Settings reads the official Ollama Cloud model catalog, account balance and usage history (24 hours, 7 days or 30 days). It shows model names, recorded requests and request share, provider-reported input/output tokens and USD usage value, purchased credits, and included-credit consumption or legacy session/weekly limit percentages. Data refreshes every minute while the panel is open. Account usage can include other apps and API keys: Ollama does not currently provide an API-key-specific breakdown or subscription name in these responses. Cloud models are metered; included credits can cover paid inference, while local inference is free to run on your own hardware (not connected to the hosted application). Missing metrics are shown as unavailable, never guessed. See [Ollama pricing](https://ollama.com/pricing) and [balance API](https://docs.ollama.com/api/balance).
+Settings supports one active personal connection (Ollama Cloud, OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek or Mistral). Connect a key, then search or enter a model ID and explicitly **Test and use model**. The bounded test may use provider credits but sends no repository data. Only successfully verified models appear in the active selector; AI Talk, summaries and organization all use the same selected provider/model without fallback. Provider-specific free tiers and billing depend on account eligibility; OpenRouter's published free/paid model pricing is shown when available. Provider quota percentages are reported only when returned by the provider (Ollama and OpenRouter key limits); other providers show Not reported. RepoPilot independently tracks successful provider calls and reported input/output tokens per model, excluding verification tests. A model's request share is not quota utilization. Existing Ollama keys remain connected but require model verification. Fixed HTTPS endpoints prevent arbitrary user-supplied URL requests. Apply the personal AI providers migration before deploying.
