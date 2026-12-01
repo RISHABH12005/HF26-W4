@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { KeyRound, ShieldCheck } from "lucide-react";
+import OllamaUsagePanel from "./ollama-usage-panel";
 
 const endpoint = "/api/settings/ollama-key";
 
@@ -77,6 +78,7 @@ export default function OllamaKeySettings() {
           <p className="mt-4 max-w-2xl text-xs leading-5 text-[#8b949e]">Keys are encrypted on the server and are never returned to this page. Repository context is sent to Ollama Cloud when you use AI. Removing a key here does not revoke it at Ollama; revoke it there if it may have been exposed.</p>
         </div>
       </div>
+      {configured === true && !busy && <OllamaUsagePanel />}
     </section>
   );
 }

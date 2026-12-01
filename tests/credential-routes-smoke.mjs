@@ -7,7 +7,7 @@ assert.ok(origin && process.env.AUTH_SECRET, "Test server must use the same test
 const cookie = session => `${SESSION_COOKIE}=${sealSession(session)}`;
 const account = { accessToken: "test-only", login: "test-user", githubId: 123, expiresAt: Date.now() + 60000 };
 const settings = "/api/settings/ollama-key";
-const aiRoutes = ["/api/ai/chat", "/api/ai/repository-summary", "/api/ai/organize-repositories"];
+const aiRoutes = ["/api/settings/ollama-usage", "/api/ai/chat", "/api/ai/repository-summary", "/api/ai/organize-repositories"];
 
 async function request(path, method, expected, options = {}) {
   const response = await fetch(server + path, {
