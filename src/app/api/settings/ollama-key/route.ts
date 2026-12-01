@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { verifyOllamaKey } from "@/lib/ai/ollama-key-verification";
 import { credentialAccount, credentialResponse, credentialStatus, isCredentialMutation, removeCredential, saveCredential } from "@/lib/ai/credentials";
 
 export const dynamic = "force-dynamic";
@@ -40,21 +41,17 @@ export async function PUT(request: NextRequest) {
     const value = body && typeof body === "object" && "apiKey" in body ? body.apiKey : null;
     if (typeof value !== "string" || !/^[!-~]{16,512}$/.test(value.trim())) return credentialResponse({ error: "Enter a valid Ollama API key." }, 400);
     const apiKey = value.trim();
-    // The fixed provider endpoint prevents sending credentials to user-supplied hosts.
-    const response = await fetch("https://ollama.com/api/tags", {
-      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
-      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
-    });
-    if (response.status === 401 || response.status === 403) return credentialResponse({ error: "Ollama rejected this API key. Check it and try again." }, 400);
-    if (response.status === 429) return credentialResponse({ error: "Ollama is rate limiting verification. Try again shortly." }, 429);
-    if (!response.ok) return credentialResponse({ error: "Ollama could not verify the key. Try again later." }, 502);
+    const verification = await verifyOllamaKey(apiKey);
+    if (verification === "invalid") return credentialResponse({ error: "Ollama rejected this API key. Check it and try again." }, 400);
+    if (verification === "rate-limited") return credentialResponse({ error: "Ollama is rate limiting verification. Try again shortly." }, 429);
+    if (verification !== "valid") return credentialResponse({ error: "Ollama could not verify the key. Try again later." }, 502);
     try { await saveCredential(account, apiKey); }
     catch (error) {
       storageFailure("PUT", error);
       return credentialResponse({ error: "Ollama accepted your key, but secure storage is temporarily unavailable. Try again." }, 503);
     }
     return credentialResponse({ configured: true });
-  } catch { return credentialResponse({ error: "Could not reach Ollama to verify this API key. Try again later." }, 503); }
+  } catch { return credentialResponse({ error: "Could not process your request. Try again later." }, 503); }
 }
 
 export async function DELETE(request: NextRequest) {
