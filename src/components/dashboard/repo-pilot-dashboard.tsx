@@ -8,6 +8,7 @@ import {
   GitBranch, Github, LayoutDashboard, ListTodo, LoaderCircle, LogOut, Menu, Plus, RefreshCw,
   Search, Send, Settings2, ShieldAlert, Sparkles, Star, Trash2, X,
 } from "lucide-react";
+import OllamaKeySettings from "@/components/settings/ollama-key-settings";
 import type { ProjectStatus, Repository, RepositoryImportResponse } from "@/types/github/repository";
 
 type AiRepositorySummary = { summary: string; model: string; generatedAt: string; source: string; error?: string };
@@ -1059,6 +1060,7 @@ export default function RepoPilotDashboard() {
           </section>}
 
           {isSettingsPage && <section className="mt-7 space-y-5">
+            <OllamaKeySettings />
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
               <div className="rounded-xl border border-[#30363d] bg-[#0d1117] p-5">
                 <div className="flex items-start gap-3">

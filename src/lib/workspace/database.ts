@@ -14,7 +14,7 @@ export function getWorkspaceSql() {
   sqlClient = postgres(connectionString, {
     max: 2,
     prepare: false,
-    ssl: "require",
+    ssl: "verify-full",
     connect_timeout: 15,
     idle_timeout: 20,
     connection: { application_name: "ghost-machine" },

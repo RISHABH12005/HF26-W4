@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireOllamaCredential, redactCredential } from "@/lib/ai/credentials";
 import { openSession, SESSION_COOKIE } from "@/lib/auth/github-session";
 import { incrementWorkspaceAiUsage } from "@/lib/workspace/database";
 
@@ -18,12 +19,11 @@ async function chooseModel(apiKey: string): Promise<string> {
   const configured = process.env.OLLAMA_MODEL?.trim();
   if (configured && configured.toLowerCase() !== "auto") return configured;
   const response = await fetch("https://ollama.com/api/tags", {
-    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    redirect: "error", headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
     cache: "no-store", signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) {
-    const detail = (await response.text()).slice(0, 500);
-    throw new Error(`Could not list Ollama Cloud models (HTTP ${response.status}). ${detail}`);
+    throw new Error(`Could not list Ollama Cloud models (HTTP ${response.status}). Check your Ollama account and key in Settings.`);
   }
   const data = await response.json() as ModelCatalog;
   const models = (data.models || []).map((item) => item.name || item.model).filter((name): name is string => Boolean(name));
@@ -69,7 +69,7 @@ async function classifyBatch(apiKey: string, model: string, batch: InputReposito
   ].join("\n");
   let response = await fetch("https://ollama.com/api/chat", {
     method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
+    redirect: "error", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
       model, messages: [{ role: "user", content: prompt }], format: "json", stream: false,
       options: { temperature: 0.1, num_predict: 2048 },
@@ -79,7 +79,7 @@ async function classifyBatch(apiKey: string, model: string, batch: InputReposito
   if (response.status === 402 && !model.toLowerCase().includes("gemma4:31b-cloud")) {
     response = await fetch("https://ollama.com/api/chat", {
       method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
+      redirect: "error", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         model: "gemma4:31b-cloud", messages: [{ role: "user", content: prompt }], format: "json", stream: false,
         options: { temperature: 0.1, num_predict: 2048 },
@@ -88,8 +88,7 @@ async function classifyBatch(apiKey: string, model: string, batch: InputReposito
     });
   }
   if (!response.ok) {
-    const detail = (await response.text()).slice(0, 500);
-    throw new Error(`Ollama Cloud failed to organize a batch (HTTP ${response.status}). ${detail}`);
+    throw new Error(`Ollama Cloud failed to organize a batch (HTTP ${response.status}). Check your Ollama account and key in Settings.`);
   }
   const result = await response.json() as { message?: { content?: string }; model?: string };
   const parsed = parseModelJson(result.message?.content || "");
@@ -106,14 +105,14 @@ async function classifyBatch(apiKey: string, model: string, batch: InputReposito
   if (valid.length !== batch.length || new Set(valid.map((item) => item.id)).size !== batch.length) {
     throw new Error("Ollama returned invalid or duplicate project classifications. Please retry.");
   }
-  return valid;
+  return valid.map(item => ({ id: item.id, status: item.status, priority: item.priority, reason: redactCredential(item.reason, apiKey) }));
 }
 
 export async function POST(request: NextRequest) {
   const session = openSession(request.cookies.get(SESSION_COOKIE)?.value);
   if (!session) return NextResponse.json({ error: "Sign in with GitHub before organizing projects." }, { status: 401 });
-  const apiKey = process.env.OLLAMA_API_KEY;
-  if (!apiKey) return NextResponse.json({ error: "Ollama Cloud is not configured. Add OLLAMA_API_KEY in Render Environment." }, { status: 503 });
+  const apiKey = await requireOllamaCredential(request);
+  if (typeof apiKey !== "string") return apiKey;
 
   let body: { repositories?: InputRepository[] };
   try { body = await request.json() as { repositories?: InputRepository[] }; }
@@ -145,8 +144,8 @@ export async function POST(request: NextRequest) {
     projects.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
     const aiUsage = await incrementWorkspaceAiUsage(session.login, "organization");
     console.info("[ai-usage] Recorded successful repository organization", JSON.stringify({ kind: "organization" }));
-    return NextResponse.json({ projects, model, generatedAt: new Date().toISOString(), aiUsage }, { headers: { "Cache-Control": "no-store" } });
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "AI organization failed." }, { status: 502 });
+    return NextResponse.json({ projects, model: redactCredential(model, apiKey), generatedAt: new Date().toISOString(), aiUsage }, { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return NextResponse.json({ error: "AI organization failed. Check your key in Settings and retry." }, { status: 502 });
   }
 }

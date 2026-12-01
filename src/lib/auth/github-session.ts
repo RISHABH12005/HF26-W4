@@ -9,7 +9,9 @@ function key() {
   return createHash("sha256").update(secret).digest();
 }
 
-export function sealSession(value: { accessToken: string; login: string; name?: string | null; avatarUrl?: string | null }) {
+type Session = { accessToken: string; login: string; name?: string | null; avatarUrl?: string | null; githubId?: number; expiresAt?: number };
+
+export function sealSession(value: Session) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key(), iv);
   const encrypted = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
@@ -25,7 +27,9 @@ export function openSession(value?: string) {
     decipher.setAuthTag(Buffer.from(tag, "base64url"));
     const data = JSON.parse(Buffer.concat([decipher.update(Buffer.from(encrypted, "base64url")), decipher.final()]).toString("utf8"));
     if (typeof data.accessToken !== "string" || typeof data.login !== "string") return null;
-    return data as { accessToken: string; login: string; name?: string | null; avatarUrl?: string | null };
+    if (data.githubId !== undefined && (!Number.isSafeInteger(data.githubId) || data.githubId <= 0)) return null;
+    if (data.expiresAt !== undefined && (!Number.isSafeInteger(data.expiresAt) || data.expiresAt <= Date.now())) return null;
+    return data as Session;
   } catch {
     return null;
   }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireOllamaCredential, redactCredential } from "@/lib/ai/credentials";
 import { openSession, SESSION_COOKIE } from "@/lib/auth/github-session";
 import {
   clearWorkspaceAiChat,
@@ -23,7 +24,7 @@ type OllamaTags = { models?: OllamaModel[] };
 
 async function selectFallbackModel(apiKey: string, excluded: string): Promise<string | null> {
   const response = await fetch("https://ollama.com/api/tags", {
-    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    redirect: "error", headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
     cache: "no-store", signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) return null;
@@ -39,13 +40,12 @@ async function selectFallbackModel(apiKey: string, excluded: string): Promise<st
 
 async function selectOllamaModel(apiKey: string): Promise<string> {
   const response = await fetch("https://ollama.com/api/tags", {
-    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    redirect: "error", headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
     cache: "no-store",
     signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) {
-    const detail = (await response.text()).slice(0, 400);
-    throw new Error(`Could not list Ollama Cloud models (HTTP ${response.status}). ${detail}`);
+    throw new Error(`Could not list Ollama Cloud models (HTTP ${response.status}). Check your Ollama account and key in Settings.`);
   }
   const catalog = await response.json() as OllamaTags;
   const models = (catalog.models || []).map((item) => item.name || item.model).filter((name): name is string => Boolean(name));
@@ -151,8 +151,8 @@ export async function DELETE(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const session = openSession(request.cookies.get(SESSION_COOKIE)?.value);
   if (!session) return NextResponse.json({ error: "Sign in with GitHub before using AI Talk." }, { status: 401 });
-  const apiKey = process.env.OLLAMA_API_KEY;
-  if (!apiKey) return NextResponse.json({ error: "Ollama Cloud is not configured. Add OLLAMA_API_KEY in Render Environment." }, { status: 503 });
+  const apiKey = await requireOllamaCredential(request);
+  if (typeof apiKey !== "string") return apiKey;
 
   let body: { owner?: string; repo?: string; message?: string };
   try { body = await request.json() as typeof body; } catch { return NextResponse.json({ error: "Invalid chat request." }, { status: 400 }); }
@@ -203,7 +203,7 @@ export async function POST(request: NextRequest) {
     const chatPayload = (activeModel: string) => JSON.stringify({ model: activeModel, messages: [{ role: "system", content: prompt }, ...messages.map((message) => ({ role: message.role, content: message.content }))], stream: false });
     const sendToOllama = (activeModel: string) => fetch("https://ollama.com/api/chat", {
       method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
+      redirect: "error", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
       body: chatPayload(activeModel),
       cache: "no-store", signal: AbortSignal.timeout(90000),
     });
@@ -216,20 +216,18 @@ export async function POST(request: NextRequest) {
         response = await sendToOllama(activeModel);
       }
     }
-    if (response.status === 401 || response.status === 403) return NextResponse.json({ error: "Ollama Cloud rejected the API key. Check OLLAMA_API_KEY in Render." }, { status: 502 });
+    if (response.status === 401 || response.status === 403) return NextResponse.json({ error: "Ollama Cloud rejected the API key. Replace your key in Settings." }, { status: 502 });
     if (response.status === 429) return NextResponse.json({ error: "Ollama Cloud rate or usage limit reached. Try again later." }, { status: 429 });
     if (!response.ok) {
-      const detail = (await response.text()).slice(0, 500);
-      return NextResponse.json({ error: `Ollama Cloud request failed (HTTP ${response.status}) using model "${activeModel}". ${detail || "Check the selected model and API key access."}` }, { status: 502 });
+      return NextResponse.json({ error: `Ollama Cloud request failed (HTTP ${response.status}). Check your model and API key access.` }, { status: 502 });
     }
     const result = await response.json() as { message?: { content?: string }; model?: string };
-    const reply = result.message?.content?.trim();
+    const reply = redactCredential(result.message?.content?.trim() || "", apiKey);
     if (!reply) return NextResponse.json({ error: "Ollama Cloud returned an empty reply." }, { status: 502 });
     const aiUsage = await recordWorkspaceAiChatTurn(session.login, repository.full_name, userMessage, reply);
     console.info("[ai-usage] Recorded successful AI chat and persisted transcript", JSON.stringify({ kind: "chats" }));
-    return NextResponse.json({ reply, model: result.model || activeModel, repository: repository.full_name, generatedAt: new Date().toISOString(), aiUsage }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ reply, model: redactCredential(result.model || activeModel, apiKey), repository: repository.full_name, generatedAt: new Date().toISOString(), aiUsage }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "AI Talk failed.";
-    return NextResponse.json({ error: message.includes("timed out") ? "GitHub or Ollama timed out. Please try again." : message }, { status: 502 });
+    return NextResponse.json({ error: error instanceof Error && error.name === "TimeoutError" ? "GitHub or Ollama timed out. Please try again." : "AI Talk failed. Check your key in Settings and retry." }, { status: 502 });
   }
 }
