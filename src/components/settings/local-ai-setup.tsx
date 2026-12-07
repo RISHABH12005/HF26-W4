@@ -1,8 +1,8 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { CheckCircle2, ChevronDown, Copy, Download, Laptop, LoaderCircle, Monitor, RefreshCw, ShieldCheck, Terminal, Wifi, WifiOff } from "lucide-react";
-import { discoverLocalModels, deviceComplete, isLocalModel, type DeviceSettings, type LocalModel } from "@/lib/ai/device-ai";
+import { AlertTriangle, CheckCircle2, ChevronDown, Copy, Download, Laptop, LoaderCircle, Monitor, RefreshCw, ShieldCheck, Terminal, Wifi, WifiOff } from "lucide-react";
+import { discoverLocalModels, testLocalModel, isLocalModel, type DeviceSettings, type LocalModel } from "@/lib/ai/device-ai";
 
 type OS = "windows" | "mac" | "linux";
 const button = "inline-flex items-center justify-center gap-2 rounded-md border border-[#30363d] px-3 py-2 text-sm font-medium text-[#c9d1d9] hover:bg-[#21262d] disabled:opacity-50";
@@ -49,10 +49,12 @@ export default function LocalAiSetup({device,busy,action,onDeviceChange,onMessag
   const [connection,setConnection] = useState<"unchecked"|"connected"|"failed">("unchecked");
   const [model,setModel] = useState(device.model);
   const [tested,setTested] = useState("");
+  const [testError,setTestError] = useState("");
   const [expanded,setExpanded] = useState(!device.model);
   const chosen = model.trim();
+  const size = models.find(m=>m.name===chosen)?.size;
   const detect = () => action("local-detect",async()=>{
-    setConnection("unchecked");setModels([]);
+    setConnection("unchecked");setModels([]);setTestError("");
     try {
       const found=await discoverLocalModels();
       setModels(found);setConnection("connected");
@@ -61,10 +63,14 @@ export default function LocalAiSetup({device,busy,action,onDeviceChange,onMessag
     } catch (error) {setConnection("failed");setExpanded(true);throw error;}
   });
   const test = () => action("local-test",async()=>{
-    setTested("");
-    await deviceComplete(chosen,[{role:"user",content:"Reply with OK."}]);
-    onDeviceChange({...device,model:chosen});setTested(chosen);setConnection("connected");
-    onMessage("Local AI is ready! Your model now powers AI Talk, Summary and Organize.");
+    setTested("");setTestError("");
+    try {
+      await testLocalModel(chosen);
+      onDeviceChange({...device,model:chosen});setTested(chosen);setConnection("connected");
+      onMessage("Local AI passed the short test and is selected for AI Talk, Summary and Organize.");
+    } catch (error) {
+      setTestError(error instanceof Error ? error.message : "Could not test the local model.");
+    }
   });
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#30363d] bg-[#161b22] p-3">
@@ -83,10 +89,17 @@ export default function LocalAiSetup({device,busy,action,onDeviceChange,onMessag
     </div>
     <div className="space-y-3 rounded-lg border border-[#30363d] p-4">
       <h3 className="text-sm font-semibold text-[#f0f6fc]">Choose and test your model</h3>
-      {models.length>0&&<div className="space-y-1.5"><label htmlFor="local-model-list" className="text-xs text-[#8b949e]">Installed on this computer</label><select id="local-model-list" className={field} value={models.some(m=>m.name===model)?model:""} onChange={e=>{setModel(e.target.value);setTested("");}} disabled={!!busy}><option value="" disabled>Select an installed model</option>{models.map(m=><option key={m.name} value={m.name}>{m.name}{m.size? ` · ${(m.size/1e9).toFixed(1)} GB`:""}</option>)}</select></div>}
-      <label className="block space-y-1.5 text-sm text-[#c9d1d9]">{models.length?"Or enter a model name manually":"Local model name"}<input className={field} value={model} onChange={e=>{setModel(e.target.value);setTested("");}} placeholder="e.g. llama3.2" maxLength={200} disabled={!!busy} spellCheck={false}/></label>
+      {models.length>0&&<div className="space-y-1.5"><label htmlFor="local-model-list" className="text-xs text-[#8b949e]">Installed on this computer</label><select id="local-model-list" className={field} value={models.some(m=>m.name===model)?model:""} onChange={e=>{setModel(e.target.value);setTested("");setTestError("");}} disabled={!!busy}><option value="" disabled>Select an installed model</option>{models.map(m=><option key={m.name} value={m.name}>{m.name}{m.size? ` · ${(m.size/1e9).toFixed(1)} GB`:""}</option>)}</select></div>}
+      <label className="block space-y-1.5 text-sm text-[#c9d1d9]">{models.length?"Or enter a model name manually":"Local model name"}<input className={field} value={model} onChange={e=>{setModel(e.target.value);setTested("");setTestError("");}} placeholder="e.g. llama3.2" maxLength={200} disabled={!!busy} spellCheck={false}/></label>
+      {!!size && size >= 8e9 && <p className="flex items-start gap-2 rounded-md border border-[#d29922]/30 bg-[#d29922]/5 p-3 text-xs leading-5 text-[#e3b341]"><AlertTriangle size={16} className="mt-0.5 shrink-0"/><span><strong>Large model · {(size/1e9).toFixed(1)} GB on disk.</strong> Running it also needs available RAM or GPU memory for the model and its context. If it fails to load, try a smaller or quantized model.</span></p>}
       <button type="button" className={primary} disabled={!!busy || !isLocalModel(chosen)} onClick={()=>void test()}>{busy==="local-test"?<LoaderCircle size={16} className="animate-spin"/>:<CheckCircle2 size={16}/>} {busy==="local-test"?"Testing model (this can take a minute)…":"Test and use local model"}</button>
-      {tested===chosen&&tested&&<p role="status" className="flex items-center gap-2 text-sm text-[#3fb950]"><CheckCircle2 size={16}/> Ready to use with all AI features.</p>}
+      {tested===chosen&&tested&&<p role="status" className="flex items-center gap-2 text-sm text-[#3fb950]"><CheckCircle2 size={16}/> Short test passed. Selected for all AI features; larger requests may need more memory.</p>}
+      {testError&&<div className="min-w-0 space-y-3 rounded-lg border border-[#f85149]/30 bg-[#f85149]/5 p-3">
+        <div role="alert" className="space-y-1"><p className="flex items-center gap-2 text-sm font-semibold text-[#ff7b72]"><AlertTriangle size={16} className="shrink-0"/> Model test failed</p><p className="break-words text-sm leading-6 text-[#ff7b72]">{testError}</p></div>
+        <p className="text-xs leading-5 text-[#8b949e]">Open a second terminal on your computer and run the same model directly. If it fails there too, check the Ollama server terminal for the cause.</p>
+        {isLocalModel(chosen)&&<Command key={chosen} value={'ollama run '+chosen+' "Reply with OK."'}/>}
+        <p className="text-xs leading-5 text-[#8b949e]">Try a smaller starter model, then click Find installed models and test it.</p><Command value={download}/>
+      </div>}
       <details className="text-sm text-[#8b949e]"><summary className="cursor-pointer font-medium text-[#79c0ff]">Having trouble connecting?</summary><ul className="mt-2 list-disc space-y-1.5 pl-5 text-xs leading-5"><li>Check that the setup terminal is still running.</li><li>If you see “address already in use”, quit the existing Ollama instance and run Step 2 again.</li><li>Allow local network access in your browser, if prompted. Try a regular desktop browser if the embedded browser cannot connect.</li><li>If there are no models, download one and click Find installed models again.</li><li>Use an installed local text model, not a cloud model. Larger models can take longer to respond.</li></ul></details>
     </div>
     <div className="flex items-start gap-2 rounded-lg border border-[#238636]/30 bg-[#238636]/5 p-3 text-xs leading-5 text-[#8b949e]"><ShieldCheck size={18} className="shrink-0 text-[#3fb950]"/><p><strong className="text-[#c9d1d9]">Local mode privacy:</strong> prompts go from your browser to Ollama on this computer, and workspace data stays in this browser. Use the setup command to disable Ollama cloud features. GitHub login and repository sync still use the internet.</p></div>

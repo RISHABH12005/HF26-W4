@@ -44,23 +44,37 @@ export async function discoverLocalModels(fetcher: typeof fetch = fetch): Promis
   }
   return [...models.values()].sort((a,b)=>a.name.localeCompare(b.name));
 }
-export async function deviceComplete(model: string, messages: DeviceMessage[], json = false, fetcher: typeof fetch = fetch): Promise<string> {
+export async function deviceComplete(model: string, messages: DeviceMessage[], json = false, fetcher: typeof fetch = fetch, options?: { num_ctx?: number; num_predict?: number }): Promise<string> {
   if (!isLocalModel(model)) throw new Error("Choose a downloaded local model in Settings (not an Ollama cloud model).");
   let response: Response;
   try {
     response = await fetcher(localEndpoint + "/api/chat", {
       method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", redirect: "error",
-      body: JSON.stringify({ model, messages, stream: false, ...(json ? { format: "json" } : {}) }),
+      body: JSON.stringify({ model, messages, stream: false, ...(json ? { format: "json" } : {}), ...(options ? { options } : {}) }),
       signal: AbortSignal.timeout(180_000),
     });
   } catch (error) {
     if (error instanceof Error && error.name === "TimeoutError") throw new Error("Local model took too long to answer. Try a smaller model or a shorter prompt.");
     throw new Error("Cannot reach Ollama on this device. Start Ollama, allow this website in OLLAMA_ORIGINS, and grant browser local-network access if prompted.");
   }
-  if (!response.ok) throw new Error(response.status === 404 ? "Local model not found. Download it with ollama pull first." : response.status === 403 ? "Ollama blocked this website. Restart it using the setup command in AI Settings." : "Local Ollama returned HTTP " + response.status + ". Check the model and local server.");
+  if (!response.ok) {
+    if (response.status === 404) throw new Error("Local model not found. Download it with ollama pull first.");
+    if (response.status === 403) throw new Error("Ollama blocked this website. Restart it using the setup command in AI Settings.");
+    const data = await response.json().catch(() => null);
+    const detail = typeof data?.error === "string" ? data.error.replace(/\s+/g," ").trim().slice(0,500) : "";
+    const message = "Ollama HTTP " + response.status + (detail ? ": " + detail : ".");
+    if (/out of memory|not enough (?:system )?(?:memory|ram|vram)|requires more (?:system )?memory|unable to allocate|failed to allocate|cannot allocate|insufficient memory|cuda.*memory/i.test(detail)) {
+      throw new Error(message + " — Try closing other apps or choosing a smaller or quantized model.");
+    }
+    throw new Error(message + " Check the Ollama terminal for details and try running the model directly.");
+  }
   const data = await response.json();
   if (typeof data.message?.content !== "string" || !data.message.content.trim()) throw new Error("Local model returned an empty response.");
   return data.message.content.trim();
+}
+/** A short, low-context test; longer AI tasks may need more memory. */
+export function testLocalModel(model: string, fetcher: typeof fetch = fetch) {
+  return deviceComplete(model,[{role:"user",content:"Reply with OK."}],false,fetcher,{num_ctx:2048,num_predict:128});
 }
 export function repositoryContext(repo: Repository) {
   const { id, fullName, description, language, stars, updatedAt, pushedAt, archived, openIssues, topics, status, url, defaultBranch } = repo;

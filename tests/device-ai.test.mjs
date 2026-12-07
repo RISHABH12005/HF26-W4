@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {deviceComplete,isLocalModel,validateSuggestions,readDeviceSettings,writeDevice} from "../src/lib/ai/device-ai.ts";
+import {deviceComplete,testLocalModel,isLocalModel,validateSuggestions,readDeviceSettings,writeDevice} from "../src/lib/ai/device-ai.ts";
 import {resolveProvider} from "../src/lib/ai/provider-types.ts";
 test("typed providers map to supported adapters without accepting unknown hosts",()=>{
   assert.equal(resolveProvider(" Google Gemini "),"gemini");
@@ -42,4 +42,19 @@ test("installed-model discovery uses loopback and excludes cloud or remote model
   });
   assert.deepEqual(result,[{name:"llama3.2:latest",size:2000000000},{name:"qwen2.5:7b",size:4000000000}]);
   await assert.rejects(discoverLocalModels(async()=>new Response(null,{status:403})),/blocked/);
+});
+
+test("local model test uses a small context and bounded output",async()=>{
+  assert.equal(await testLocalModel("llama3.2",async(url,opts)=>{
+    assert.equal(url,"http://127.0.0.1:11434/api/chat");
+    assert.deepEqual(JSON.parse(opts.body).options,{num_ctx:2048,num_predict:128});
+    return Response.json({message:{content:"OK"}});
+  }),"OK");
+});
+test("local inference exposes Ollama memory errors with actionable guidance",async()=>{
+  await assert.rejects(deviceComplete("llama3.2",[],false,async()=>Response.json({error:"model requires more system memory than is available"},{status:500})),/HTTP 500: model requires more system memory.*smaller or quantized model/);
+});
+test("local inference preserves runner errors and handles non-JSON failures",async()=>{
+  await assert.rejects(deviceComplete("llama3.2",[],false,async()=>Response.json({error:"runner process has terminated"},{status:500})),/HTTP 500: runner process has terminated.*Ollama terminal/);
+  await assert.rejects(deviceComplete("llama3.2",[],false,async()=>new Response("bad gateway",{status:500})),/HTTP 500.*Ollama terminal/);
 });
