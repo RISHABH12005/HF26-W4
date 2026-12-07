@@ -65,6 +65,25 @@ test("provider 401 is distinguished from 403 and policy errors do not expose raw
   ]) {
     let calls=0;
     await assert.rejects(complete(connection,message,{},async()=>{calls++;return response(body,status);}),e=>pattern.test(e.message)&&e.upstreamStatus===status&&e.category===category&&!e.message.includes(apiKey));
-    assert.equal(calls,1);
+    assert.equal(calls,status===401?2:1);
+  }
+});
+
+test("OpenRouter verifies the saved key after model authentication failure without retrying inference",async()=>{
+  for (const [keyBody,keyStatus,pattern,category] of [
+    [{data:{label:"valid-key"}},200,/API key is valid.*model request was rejected/,"model-authentication"],
+    [{error:{message:"expired"}},401,/rejected the API key/,"authentication"],
+    [{error:{message:"temporarily unavailable"}},503,/key verification is currently unavailable/,"authentication-unknown"],
+    [{},200,/key verification is currently unavailable/,"authentication-unknown"],
+  ]) {
+    const calls=[];
+    await assert.rejects(complete({githubId:1,provider:"openrouter",apiKey,model:"chosen"},message,{},async(url,options)=>{
+      calls.push(url);
+      assert.equal(options.headers.Authorization,"Bearer "+apiKey);
+      assert.equal(options.redirect,"error");
+      if(url.endsWith("/key")) {assert.equal(options.method,"GET");assert.equal(options.body,undefined);return response(keyBody,keyStatus);}
+      return response({error:{message:"private "+apiKey}},401);
+    }),e=>pattern.test(e.message)&&e.category===category&&!e.message.includes(apiKey));
+    assert.deepEqual(calls,["https://openrouter.ai/api/v1/chat/completions","https://openrouter.ai/api/v1/key"]);
   }
 });

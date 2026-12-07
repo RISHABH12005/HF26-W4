@@ -45,7 +45,23 @@ async function call(provider: Provider, key: string, path: string, body?: unknow
     const name = PROVIDERS[provider].name;
     // Interpret known provider signals without echoing raw response bodies: those
     // can contain prompts, API keys, private metadata or upstream diagnostics.
-    if (status === 401) throw new ProviderError(403, name + " rejected the API key (HTTP 401). Reconnect a valid key in AI Settings.", status, "authentication");
+    if (status === 401) {
+      // A completion can fail at an upstream provider even when the OpenRouter
+      // credential itself is valid. Verify via the authenticated, read-only key
+      // endpoint before telling the user to replace it. Never retry inference.
+      if (provider === "openrouter" && path === "/chat/completions") {
+        try {
+          await verifyProvider(provider,key,fetcher);
+        } catch (failure) {
+          if (!(failure instanceof ProviderError && failure.upstreamStatus === 401)) {
+            throw new ProviderError(503, "OpenRouter rejected the model request (HTTP 401), but its key verification is currently unavailable. Try Test connection in AI Settings later.", status, "authentication-unknown");
+          }
+          throw new ProviderError(403, "OpenRouter rejected the API key (HTTP 401). Reconnect a valid, enabled key in AI Settings.", status, "authentication");
+        }
+        throw new ProviderError(403, "Your OpenRouter API key is valid, but the selected model request was rejected (HTTP 401). Check model access or the provider's own credentials and status in OpenRouter. Then retest the model.", status, "model-authentication");
+      }
+      throw new ProviderError(403, name + " rejected the API key (HTTP 401). Reconnect a valid key in AI Settings.", status, "authentication");
+    }
     if (status === 403 || status === 404 || status === 400) {
       const data = record(await response.json().catch(()=>null));
       const error = record(data.error);
@@ -72,7 +88,10 @@ async function call(provider: Provider, key: string, path: string, body?: unknow
 }
 export async function verifyProvider(provider: Provider, key: string, fetcher: typeof fetch = fetch) {
   // Ollama and OpenRouter catalogs are public. Verify those keys at authenticated account endpoints.
-  await call(provider, key, provider === "ollama" ? "/balance" : provider === "openrouter" ? "/key" : "/models", undefined, fetcher);
+  const result = await call(provider, key, provider === "ollama" ? "/balance" : provider === "openrouter" ? "/key" : "/models", undefined, fetcher);
+  if (provider === "openrouter" && (!Object.keys(record(result.data)).length || result.error)) {
+    throw new ProviderError(502,"OpenRouter did not return a valid key verification response.");
+  }
 }
 export async function discoverModels(provider: Provider, key: string, fetcher: typeof fetch = fetch): Promise<ModelOption[]> {
   const data = await call(provider, key, provider === "ollama" ? "/tags" : "/models", undefined, fetcher);

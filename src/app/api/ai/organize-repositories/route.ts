@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAiConnection, runAi } from "@/lib/ai/connections";
-import { providerError, ProviderError, type AiConnection } from "@/lib/ai/provider-client";
+import { providerError, ProviderError, verifyProvider, type AiConnection } from "@/lib/ai/provider-client";
 import { openSession, SESSION_COOKIE } from "@/lib/auth/github-session";
 import { incrementWorkspaceAiUsage } from "@/lib/workspace/database";
 
@@ -86,6 +86,8 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    // Avoid launching multiple model calls with a revoked OpenRouter key.
+    if (connection.provider === "openrouter") await verifyProvider(connection.provider,connection.apiKey);
     // Smaller batches prevent long portfolio responses from being truncated or malformed.
     const batches: InputRepository[][] = [];
     for (let index = 0; index < repositories.length; index += 10) batches.push(repositories.slice(index, index + 10));
