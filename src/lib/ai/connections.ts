@@ -72,7 +72,7 @@ export async function recordModelUsage(connection: AiConnection, result: Complet
 }
 export async function runAi(connection: AiConnection, messages: Message[], options?: { maxTokens?: number; json?: boolean }) {
   const result = await complete(connection, messages, options);
-  await recordModelUsage(connection, result);
+  await recordModelUsage(connection, result).catch(() => console.warn("[ai-usage] Model usage recording failed"));
   return result;
 }
 export async function loadModelUsage(githubId: number): Promise<ModelUsage[]> {

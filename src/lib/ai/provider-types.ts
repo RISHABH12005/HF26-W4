@@ -22,3 +22,12 @@ export function isModel(value: unknown): value is string {
 export function percentage(part: number, total: number): number | null {
   return Number.isFinite(part) && Number.isFinite(total) && total > 0 && part >= 0 ? Math.min(100, part / total * 100) : null;
 }
+
+/** Free-text input, normalized to an existing safe server adapter. */
+export function resolveProvider(value: string): Provider | null {
+  const normalized = value.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  for (const [id, info] of Object.entries(PROVIDERS)) {
+    if (normalized === id || normalized === info.name.toLowerCase().replace(/[^a-z0-9]/g, "")) return id as Provider;
+  }
+  return normalized === "claude" ? "anthropic" : normalized === "google" ? "gemini" : null;
+}

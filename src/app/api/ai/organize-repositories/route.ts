@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAiConnection, runAi } from "@/lib/ai/connections";
-import { providerError, type AiConnection } from "@/lib/ai/provider-client";
+import { providerError, ProviderError, type AiConnection } from "@/lib/ai/provider-client";
 import { openSession, SESSION_COOKIE } from "@/lib/auth/github-session";
 import { incrementWorkspaceAiUsage } from "@/lib/workspace/database";
 
@@ -24,8 +24,8 @@ function parseModelJson(content: string): { projects?: ProjectSuggestion[] } {
   } catch {
     const start = cleaned.indexOf("{");
     const end = cleaned.lastIndexOf("}");
-    if (start >= 0 && end > start) return JSON.parse(cleaned.slice(start, end + 1)) as { projects?: ProjectSuggestion[] };
-    throw new Error("The selected model returned an incomplete or invalid JSON response.");
+    if (start >= 0 && end > start) { try { return JSON.parse(cleaned.slice(start, end + 1)) as { projects?: ProjectSuggestion[] }; } catch { /* report below */ } }
+    throw new ProviderError(502, "The selected model returned an incomplete or invalid JSON response.");
   }
 }
 
@@ -40,7 +40,7 @@ async function classifyBatch(connection: AiConnection, batch: InputRepository[])
   const prompt = [
     "You are RepoPilot, an expert software project portfolio organizer.",
     "Classify every supplied repository using only the metadata provided. Do not invent repository contents or claim source-code inspection.",
-    "Return ONLY valid JSON with this exact shape: {\"projects\":[{\"id\":number,\"status\":\"Needs attention\"|\"Needs review\"|\"In progress\"|\"Completed\"|\"On hold\"|\"Not assessed\",\"priority\":1|\"2\"|\"3\"|\"4\"|\"5\",\"reason\":\"short evidence-based explanation\"}]}",
+    "Return ONLY valid JSON with this exact shape: {\"projects\":[{\"id\":number,\"status\":\"Needs attention\"|\"Needs review\"|\"In progress\"|\"Completed\"|\"On hold\"|\"Not assessed\",\"priority\":1|2|3|4|5,\"reason\":\"short evidence-based explanation\"}]}",
     "Priority must be an integer from 1 to 5. Archived repositories should be On hold. Do not mark a project Completed merely because it is inactive. Use Not assessed when evidence is insufficient. Keep each reason under 18 words.",
     "Include every input id exactly once. Do not include markdown fences or extra text.",
     JSON.stringify(compact),
@@ -49,7 +49,7 @@ async function classifyBatch(connection: AiConnection, batch: InputRepository[])
   const parsed = parseModelJson(result.text);
   const projects = parsed.projects;
   if (!Array.isArray(projects) || projects.length !== batch.length) {
-    throw new Error(`The selected model returned ${Array.isArray(projects) ? projects.length : 0} classifications for a batch of ${batch.length}. Please retry.`);
+    throw new ProviderError(502, `The selected model returned ${Array.isArray(projects) ? projects.length : 0} classifications for a batch of ${batch.length}. Please retry.`);
   }
   const allowed = new Set(batch.map((repo) => repo.id));
   const valid = projects.filter((item) =>
@@ -58,7 +58,7 @@ async function classifyBatch(connection: AiConnection, batch: InputRepository[])
     typeof item.reason === "string"
   );
   if (valid.length !== batch.length || new Set(valid.map((item) => item.id)).size !== batch.length) {
-    throw new Error("The selected model returned invalid or duplicate project classifications. Please retry.");
+    throw new ProviderError(502, "The selected model returned invalid or duplicate project classifications. Please retry.");
   }
   return valid.map(item => ({ id: item.id, status: item.status, priority: item.priority, reason: item.reason.split(connection.apiKey).join("[redacted]") }));
 }
@@ -96,7 +96,7 @@ export async function POST(request: NextRequest) {
     }
     const order = new Map(repositories.map((repo, index) => [repo.id, index]));
     projects.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
-    const aiUsage = await incrementWorkspaceAiUsage(session.login, "organization");
+    const aiUsage = await incrementWorkspaceAiUsage(session.login, "organization").catch(() => undefined);
     console.info("[ai-usage] Recorded successful repository organization", JSON.stringify({ kind: "organization" }));
     return NextResponse.json({ projects, model: connection.model, generatedAt: new Date().toISOString(), aiUsage }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

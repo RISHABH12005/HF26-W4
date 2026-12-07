@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {deviceComplete,isLocalModel,validateSuggestions,readDeviceSettings,writeDevice} from "../src/lib/ai/device-ai.ts";
+import {resolveProvider} from "../src/lib/ai/provider-types.ts";
+test("typed providers map to supported adapters without accepting unknown hosts",()=>{
+  assert.equal(resolveProvider(" Google Gemini "),"gemini");
+  assert.equal(resolveProvider("Ollama Cloud"),"ollama");
+  assert.equal(resolveProvider("Claude"),"anthropic");
+  assert.equal(resolveProvider("https://example.org"),null);
+});
+test("device settings are account scoped and local mode rejects cloud models",()=>{
+  const storage=new Map();
+  globalThis.localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)};
+  writeDevice("Alice","settings",{mode:"local",model:"llama3.2"});
+  assert.deepEqual(readDeviceSettings("ALICE"),{mode:"local",model:"llama3.2"});
+  assert.deepEqual(readDeviceSettings("Bob"),{mode:"api",model:""});
+  assert.equal(isLocalModel("gpt-oss:120b-cloud"),false);
+});
+test("local inference sends prompt only to loopback, without cookies or API key",async()=>{
+  const reply=await deviceComplete("llama3.2",[{role:"user",content:"hello"}],false,async(url,opts)=>{
+    assert.equal(url,"http://127.0.0.1:11434/api/chat");
+    assert.equal(opts.credentials,"omit");
+    assert.equal(opts.redirect,"error");
+    assert.deepEqual(JSON.parse(opts.body),{model:"llama3.2",messages:[{role:"user",content:"hello"}],stream:false});
+    return Response.json({message:{content:"hi"}});
+  });
+  assert.equal(reply,"hi");
+});
+test("organization validates exact repository IDs, statuses and priorities",()=>{
+  const good={id:1,status:"In progress",priority:2,reason:"Recent update"};
+  assert.deepEqual(validateSuggestions(JSON.stringify({projects:[good]}),[{id:1}]),[good]);
+  assert.throws(()=>validateSuggestions(JSON.stringify({projects:[good,{...good}]}),[{id:1},{id:2}]));
+  assert.throws(()=>validateSuggestions(JSON.stringify({projects:[{...good,priority:"2"}]}),[{id:1}]));
+});

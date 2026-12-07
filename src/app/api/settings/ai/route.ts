@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
   if (!id) return credentialResponse({error:"Sign in again to manage AI."},401);
   try {
     const connection = await loadConnection(id);
-    const [quota, usage] = await Promise.all([connection ? getQuota(connection.provider, connection.apiKey) : Promise.resolve([]), loadModelUsage(id)]);
+    const [quota, usage] = await Promise.all([connection ? getQuota(connection.provider, connection.apiKey) : Promise.resolve([]), loadModelUsage(id).catch(() => [])]);
     return credentialResponse({ ...publicStatus(connection), quota, usage });
   } catch (error) { return failure(error); }
 }
@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
     // This is an explicitly user-triggered, bounded inference test; never send repo data.
     const candidates = await discoverModels(connection.provider,connection.apiKey).catch(()=>[]);
     const option = candidates.find(m=>m.id===body.model) ?? {id:body.model,billing:PROVIDERS[connection.provider].billing};
-    const result = await complete({ ...connection, model:body.model }, [{role:"user",content:"Reply with the word OK."}], {maxTokens:128}).catch(error=>{ throw providerError(error); });
+    const result = await complete({ ...connection, model:body.model }, [{role:"user",content:"Reply with the word OK."}], {maxTokens:512}).catch(error=>{ throw providerError(error); });
     if (!result.text) throw new ProviderError(502,"Model verification failed.");
     return credentialResponse(await selectModel(connection,option,true));
   } catch (error) { return failure(error); }

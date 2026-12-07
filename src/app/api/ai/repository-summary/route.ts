@@ -84,7 +84,7 @@ export async function POST(request: NextRequest) {
 
     const result = await runAi(connection, [{ role: "user", content: prompt }]);
     const summary = result.text;
-    const aiUsage = await incrementWorkspaceAiUsage(session.login, "summaries");
+    const aiUsage = await incrementWorkspaceAiUsage(session.login, "summaries").catch(() => undefined);
     console.info("[ai-usage] Recorded successful repository summary", JSON.stringify({ kind: "summaries" }));
     return NextResponse.json({ summary, model: result.model, generatedAt: new Date().toISOString(), source: "GitHub repository metadata, open issues, pull requests, and recent workflow runs", aiUsage }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

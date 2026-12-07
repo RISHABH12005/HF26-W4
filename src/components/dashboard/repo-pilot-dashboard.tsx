@@ -8,6 +8,7 @@ import {
   GitBranch, Github, LayoutDashboard, ListTodo, LoaderCircle, LogOut, Menu, Plus, RefreshCw,
   Search, Send, Settings2, ShieldAlert, Sparkles, Star, Trash2, X,
 } from "lucide-react";
+import { deviceComplete, deviceOrganize, repositoryContext, readDevice, readDeviceSettings, writeDevice, deviceKey, type DeviceSettings } from "@/lib/ai/device-ai";
 import OllamaKeySettings from "@/components/settings/ollama-key-settings";
 import type { ProjectStatus, Repository, RepositoryImportResponse } from "@/types/github/repository";
 
@@ -230,6 +231,17 @@ export default function RepoPilotDashboard() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All projects");
   const [username, setUsername] = useState("");
+  const [device, setDevice] = useState<DeviceSettings>({mode:"api",model:""});
+  const [deviceAccount,setDeviceAccount] = useState("");
+  const changeDevice = (settings: DeviceSettings) => {
+    if (!username) throw new Error("Wait for GitHub to finish loading.");
+    if (organizing || summarizingId !== null || aiChatSending) throw new Error("Wait for the current AI action to finish before switching modes.");
+    if (device.mode === "local" && settings.mode !== device.mode && workspaceHydrated) writeDevice(username,"workspace",{...buildWorkspacePayload(),aiUsage});
+    writeDevice(username,"settings",settings);
+    if (settings.mode !== device.mode) {setWorkspaceHydrated(false);setAiChatMessages([]);}
+    setDevice(settings);
+  };
+  useEffect(()=>{setDevice(readDeviceSettings(username));setDeviceAccount(username);},[username]);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -279,7 +291,7 @@ export default function RepoPilotDashboard() {
   }), [activity, aiSummaries, aiOrganization, assessments, repositories]);
 
   useEffect(() => {
-    if (!username) {
+    if (!username || deviceAccount !== username) {
       setWorkspaceHydrated(false);
       return;
     }
@@ -287,8 +299,7 @@ export default function RepoPilotDashboard() {
     setWorkspaceHydrated(false);
     void (async () => {
       try {
-        const response = await fetch("/api/workspace", { cache: "no-store" });
-        const saved = await response.json() as {
+        type Saved = {
           exists?: boolean;
           error?: string;
           aiUsage?: Partial<typeof aiUsage>;
@@ -298,7 +309,12 @@ export default function RepoPilotDashboard() {
           assessments?: Record<number, RepositoryAssessment>;
           workspace?: { statuses?: Record<string, ProjectStatus>; aiChatMessages?: Array<{ role: "user" | "assistant"; content: string }> };
         };
-        if (!response.ok) throw new Error(saved.error || "Could not load saved workspace data.");
+        let saved: Saved;
+        if (device.mode === "local") { saved = readDevice<Saved>(username,"workspace",{}); } else {
+          const response = await fetch("/api/workspace", { cache: "no-store" });
+          saved = await response.json() as Saved;
+          if (!response.ok) throw new Error(saved.error || "Could not load saved workspace data.");
+        }
         if (!active) return;
         const usage = saved.aiUsage || {};
         let organization = saved.aiOrganization && Array.isArray(saved.aiOrganization.projects) ? saved.aiOrganization : null;
@@ -324,7 +340,7 @@ export default function RepoPilotDashboard() {
         setAssessments(saved.assessments && typeof saved.assessments === "object" ? saved.assessments : {});
         setRepositories((items) => items.map((repository) => ({
           ...repository,
-          status: statuses[String(repository.id)] || repository.status,
+          status: statuses[String(repository.id)] || (repository.archived ? "On hold" : "Not assessed"),
         })));
         // Repository chat history loads separately from the persistent chat-history API.
         setWorkspaceHydrated(true);
@@ -333,13 +349,18 @@ export default function RepoPilotDashboard() {
       }
     })();
     return () => { active = false; };
-  }, [username]);
+  }, [username, deviceAccount, device.mode]);
 
   useEffect(() => {
-    if (!username || !workspaceHydrated) return;
+    if (!username || !workspaceHydrated || deviceAccount !== username) return;
     const timer = window.setTimeout(() => {
       setWorkspaceSaveError("");
       setWorkspaceSaveStatus("saving");
+      if (device.mode === "local") {
+        try {writeDevice(username,"workspace",{...buildWorkspacePayload(),aiUsage});setWorkspaceSaveStatus("saved");}
+        catch {setWorkspaceSaveStatus("error");setWorkspaceSaveError("Could not save on this device; browser storage may be full.");}
+        return;
+      }
       void fetch("/api/workspace", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -364,9 +385,14 @@ export default function RepoPilotDashboard() {
       });
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [username, workspaceHydrated, buildWorkspacePayload]);
+  }, [username, deviceAccount, device.mode, workspaceHydrated, buildWorkspacePayload, aiUsage]);
 
   const clearAllWorkspaceData = async () => {
+    if (device.mode === "local") {
+      if (!window.confirm("Clear this account’s local workspace and chats on this device? Cloud data will remain unchanged.")) return;
+      Object.keys(localStorage).filter(key=>key.startsWith(deviceKey(username,"")) && key!==deviceKey(username,"settings")).forEach(key=>localStorage.removeItem(key));
+      setAiOrganization(null);setOrganizationMode("manual");setAiSummaries({});setAssessments({});setAiChatMessages([]);setActivity([]);setAiUsage({total:0,chats:0,summaries:0,organization:0});setRepositories(items=>items.map(repo=>({...repo,status:repo.archived?"On hold":"Not assessed"})));return;
+    }
     const confirmed = window.confirm("Clear all RepoPilot workspace data saved for this GitHub account? This resets project statuses, AI suggestions, AI usage counts, and activity history in the workspace database. It does not delete GitHub repositories or disconnect your GitHub account.");
     if (!confirmed) return;
 
@@ -378,7 +404,7 @@ export default function RepoPilotDashboard() {
       if (!response.ok) throw new Error(result.error || "Could not clear the saved workspace.");
 
       try {
-        Object.keys(localStorage).filter((key) => key.startsWith("repopilot-")).forEach((key) => localStorage.removeItem(key));
+        Object.keys(localStorage).filter((key) => key.startsWith("repopilot-") && !key.startsWith("repopilot-device:")).forEach((key) => localStorage.removeItem(key));
       } catch { /* Continue with the in-memory reset if browser storage is unavailable. */ }
       setRepositories((items) => items.map((item) => ({ ...item, status: item.archived ? "On hold" : "Not assessed" })));
       setAiOrganization(null);
@@ -430,7 +456,9 @@ export default function RepoPilotDashboard() {
     setSigningOut(true);
     setError("");
     try {
-      if (username && workspaceHydrated) {
+      if (username && workspaceHydrated && device.mode === "local") {
+        writeDevice(username,"workspace",{...buildWorkspacePayload(),aiUsage});
+      } else if (username && workspaceHydrated) {
         const saveResponse = await fetch("/api/workspace", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -540,16 +568,24 @@ export default function RepoPilotDashboard() {
     setOrganizing(true);
     setOrganizationError("");
     try {
-      const response = await fetch("/api/ai/organize-repositories", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ repositories }),
-      });
-      const result = await response.json() as AiOrganization & { error?: string; aiUsage?: typeof aiUsage };
-      if (!response.ok) throw new Error(result.error || "AI organization failed.");
-      const { aiUsage: usage, ...organization } = result;
-      setAiOrganization(organization);
-      if (usage) setAiUsage(usage);
+      if (device.mode === "local") {
+        const projects=await deviceOrganize(device.model,repositories);
+        setAiOrganization({projects,model:device.model,generatedAt:new Date().toISOString()});setOrganizationMode("ai");setAiUsage(u=>({...u,total:u.total+1,organization:u.organization+1}));return;
+      }
+      const projects: AiProjectSuggestion[] = [];
+      let model = "";
+      // Keep requests within the server repository count limit.
+      for (let start=0; start<repositories.length; start+=100) {
+        const response = await fetch("/api/ai/organize-repositories", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ repositories: repositories.slice(start,start+100) }),
+        });
+        const result = await response.json().catch(()=>({})) as AiOrganization & { error?: string; aiUsage?: typeof aiUsage };
+        if (!response.ok) throw new Error(result.error || "AI organization failed (HTTP "+response.status+").");
+        projects.push(...result.projects); model=result.model;
+        if (result.aiUsage) setAiUsage(result.aiUsage);
+      }
+      setAiOrganization({projects,model,generatedAt:new Date().toISOString()});
       setOrganizationMode("ai");
     } catch (cause) {
       setOrganizationError(cause instanceof Error ? cause.message : "AI organization failed.");
@@ -574,6 +610,10 @@ export default function RepoPilotDashboard() {
     setSummarizingId(repository.id);
     setAiSummaries((items) => { const next = { ...items }; delete next[repository.id]; return next; });
     try {
+      if (device.mode === "local") {
+        const summary=await deviceComplete(device.model,[{role:"user",content:"Summarize this GitHub repository metadata. Discuss overview, current signals, risks or unknowns, and next steps. Do not invent source code or claim to have read individual issues.\n"+JSON.stringify(repositoryContext(repository))}]);
+        setAiSummaries(items=>({...items,[repository.id]:{summary,model:device.model,generatedAt:new Date().toISOString(),source:"Local AI · GitHub repository metadata"}}));setAiUsage(u=>({...u,total:u.total+1,summaries:u.summaries+1}));return;
+      }
       const response = await fetch("/api/ai/repository-summary", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -599,6 +639,12 @@ export default function RepoPilotDashboard() {
     setAiChatSending(true);
     const [owner, repoName] = selectedRepository.fullName.split("/");
     try {
+      if (device.mode === "local") {
+        const history=aiChatMessages.slice(-20);
+        const reply=await deviceComplete(device.model,[{role:"system",content:"You are RepoPilot. Answer using the supplied metadata only; do not claim source inspection.\n"+JSON.stringify(repositoryContext(selectedRepository))},...history,{role:"user",content:message}]);
+        const messages=[...aiChatMessages,{role:"user" as const,content:message},{role:"assistant" as const,content:reply}];
+        writeDevice(username,"chat:"+selectedRepository.fullName.toLowerCase(),messages);setAiChatMessages(messages);setAiUsage(u=>({...u,total:u.total+1,chats:u.chats+1}));return;
+      }
       const response = await fetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -633,6 +679,7 @@ export default function RepoPilotDashboard() {
     if (!confirmed) return;
     const [owner, repoName] = selectedAiRepository.fullName.split("/");
     try {
+      if (device.mode === "local") {writeDevice(username,"chat:"+selectedAiRepository.fullName.toLowerCase(),[]);setAiChatMessages([]);setAiChatInput("");setAiChatError("");return;}
       const params = new URLSearchParams({ owner, repo: repoName });
       const response = await fetch(`/api/ai/chat?${params.toString()}`, { method: "DELETE" });
       const result = await response.json().catch(() => ({})) as { error?: string };
@@ -686,12 +733,13 @@ export default function RepoPilotDashboard() {
 
   const selectedAiRepositoryFullName = selectedAiRepository?.fullName || "";
   useEffect(() => {
-    if (!username || !selectedAiRepositoryFullName) {
+    if (!username || deviceAccount !== username || !selectedAiRepositoryFullName) {
       setAiChatMessages([]);
       setAiChatHistoryLoading(false);
       return;
     }
 
+    if (device.mode === "local") {setAiChatMessages(readDevice<typeof aiChatMessages>(username,"chat:"+selectedAiRepositoryFullName.toLowerCase(),[]));setAiChatError("");setAiChatHistoryLoading(false);return;}
     let active = true;
     const [owner, repoName] = selectedAiRepositoryFullName.split("/");
     setAiChatMessages([]);
@@ -712,7 +760,7 @@ export default function RepoPilotDashboard() {
       });
 
     return () => { active = false; };
-  }, [username, selectedAiRepositoryFullName]);
+  }, [username, deviceAccount, device.mode, selectedAiRepositoryFullName]);
 
   useEffect(() => {
     aiChatEndRef.current?.scrollIntoView({ behavior: aiChatSending ? "smooth" : "auto", block: "end" });
@@ -1060,7 +1108,7 @@ export default function RepoPilotDashboard() {
           </section>}
 
           {isSettingsPage && <section className="mt-7 space-y-5">
-            <OllamaKeySettings />
+            <OllamaKeySettings key={username} device={device} onDeviceChange={changeDevice} />
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
               <div className="rounded-xl border border-[#30363d] bg-[#0d1117] p-5">
                 <div className="flex items-start gap-3">
@@ -1076,7 +1124,7 @@ export default function RepoPilotDashboard() {
                 </div>
               </div>
               <div className="rounded-xl border border-[#30363d] bg-[#0d1117] p-5">
-                <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold text-[#f0f6fc]">AI usage</h2><p className="mt-1 text-sm text-[#8b949e]">Completed AI actions in your GitHub workspace (all connected providers).</p></div><span className="rounded-lg bg-[#8957e5]/15 p-2 text-[#d2a8ff]"><Sparkles size={18}/></span></div>
+                <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold text-[#f0f6fc]">AI usage</h2><p className="mt-1 text-sm text-[#8b949e]">{device.mode==="local"?"Completed AI actions stored on this device.":"Completed AI actions in your GitHub workspace (all connected providers)."}</p></div><span className="rounded-lg bg-[#8957e5]/15 p-2 text-[#d2a8ff]"><Sparkles size={18}/></span></div>
                 <div className="mt-5 flex items-end gap-2"><span className="text-4xl font-semibold tracking-tight tabular-nums text-[#f0f6fc]">{aiUsage.total.toLocaleString()}</span><span className="pb-1 text-sm text-[#8b949e]">total actions</span></div>
                 <div className="mt-5 grid grid-cols-3 gap-2">
                   <div className="rounded-lg bg-[#161b22] p-3"><p className="text-xl font-semibold tabular-nums text-[#d2a8ff]">{aiUsage.chats} <span className="text-xs font-normal text-[#8b949e]">({aiUsage.total ? Math.round(aiUsage.chats / aiUsage.total * 100) : 0}%)</span></p><p className="mt-1 text-xs text-[#8b949e]">AI chats</p></div>

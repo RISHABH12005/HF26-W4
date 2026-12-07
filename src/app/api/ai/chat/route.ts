@@ -136,7 +136,7 @@ export async function POST(request: NextRequest) {
     if (readme?.content && readme.encoding === "base64") {
       try { readmeText = Buffer.from(readme.content.replace(/\n/g, ""), "base64").toString("utf8").slice(0, 10000); } catch { readmeText = ""; }
     }
-    const history = await loadWorkspaceAiChatMessages(session.login, repository.full_name);
+    const history = await loadWorkspaceAiChatMessages(session.login, repository.full_name).catch(() => []);
     const messages = selectModelContext(history, userMessage);
     const context = {
       repository: {
@@ -160,7 +160,7 @@ export async function POST(request: NextRequest) {
     ].join("\n\n");
     const result = await runAi(connection, [{ role: "system", content: prompt }, ...messages]);
     const reply = result.text;
-    const aiUsage = await recordWorkspaceAiChatTurn(session.login, repository.full_name, userMessage, reply);
+    const aiUsage = await recordWorkspaceAiChatTurn(session.login, repository.full_name, userMessage, reply).catch(() => undefined);
     console.info("[ai-usage] Recorded successful AI chat and persisted transcript", JSON.stringify({ kind: "chats" }));
     return NextResponse.json({ reply, model: result.model, repository: repository.full_name, generatedAt: new Date().toISOString(), aiUsage }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

@@ -94,3 +94,29 @@ API keys are encrypted with AES-256-GCM, a fresh 96-bit nonce, and authenticated
 ### Model selection and usage
 
 Settings supports one active personal connection (Ollama Cloud, OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek or Mistral). Connect a key, then search or enter a model ID and explicitly **Test and use model**. The bounded test may use provider credits but sends no repository data. Only successfully verified models appear in the active selector; AI Talk, summaries and organization all use the same selected provider/model without fallback. Provider-specific free tiers and billing depend on account eligibility; OpenRouter's published free/paid model pricing is shown when available. Provider quota percentages are reported only when returned by the provider (Ollama and OpenRouter key limits); other providers show Not reported. RepoPilot independently tracks successful provider calls and reported input/output tokens per model, excluding verification tests. A model's request share is not quota utilization. Existing Ollama keys remain connected but require model verification. Fixed HTTPS endpoints prevent arbitrary user-supplied URL requests. Apply the personal AI providers migration before deploying.
+
+### Local-device AI mode
+
+In Settings → AI connection, choose Local instead of API. Install Ollama on the
+same computer as your browser and download a local model (for example,
+`ollama pull llama3.2`). Configure Ollama to allow only the RepoPilot website
+origin in addition to its defaults, and disable Ollama cloud features for local-only inference.
+For a terminal-managed Ollama instance on macOS/Linux:
+
+```sh
+OLLAMA_ORIGINS=https://repopilot-9tal.onrender.com OLLAMA_NO_CLOUD=1 ollama serve
+```
+
+Stop an existing Ollama server first, or configure and restart the existing
+service using your operating system's environment-variable settings.
+Keep Ollama bound to loopback (127.0.0.1); do not expose it publicly.
+Allow the browser's local-network permission if requested, type the downloaded
+model name in Settings, and select **Test and use local model**.
+
+Local inference uses the repository metadata already obtained from GitHub; it
+does not send prompts to RepoPilot's server. Local settings, workspace results,
+statuses and chat history are stored in the current browser, scoped to the
+signed-in GitHub account, and are separate from API-mode cloud data. Clearing
+browser site data removes local results. GitHub login and repository sync
+still require internet access. API mode uses the typed supported provider name,
+an encrypted server-side key and a verified active model as before.
