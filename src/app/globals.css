@@ -71,3 +71,39 @@ textarea,
   -webkit-user-select: text;
   user-select: text;
 }
+
+/* AI Talk: keep the viewport's only scrollable area within the transcript. */
+.ai-talk-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #30363d transparent;
+  scroll-behavior: auto;
+}
+.ai-talk-scroll::-webkit-scrollbar,
+.ai-talk-markdown pre::-webkit-scrollbar,
+.ai-talk-markdown div.overflow-x-auto::-webkit-scrollbar {
+  display: block;
+  width: 6px;
+  height: 6px;
+}
+.ai-talk-scroll::-webkit-scrollbar-thumb,
+.ai-talk-markdown pre::-webkit-scrollbar-thumb,
+.ai-talk-markdown div.overflow-x-auto::-webkit-scrollbar-thumb {
+  background: #30363d;
+  border-radius: 8px;
+}
+.ai-talk-markdown, .ai-talk-markdown * {
+  -webkit-user-select: text;
+  user-select: text;
+}
+.ai-talk-markdown {
+  overflow-wrap: anywhere;
+}
+.ai-talk-markdown > * + * {
+  margin-top: 0.65rem;
+}
+.ai-talk-markdown > h3:not(:first-child) {
+  margin-top: 1rem;
+}
+.ai-talk-markdown pre {
+  scrollbar-width: thin;
+}
