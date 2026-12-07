@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAiConnection, runAi } from "@/lib/ai/connections";
+import { loadChatRepositoryContext } from "@/lib/ai/chat-repository-context";
 import { providerError } from "@/lib/ai/provider-client";
 import { openSession, SESSION_COOKIE } from "@/lib/auth/github-session";
 import {
@@ -11,24 +12,6 @@ import {
 export const dynamic = "force-dynamic";
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
-type GitHubRepo = {
-  full_name: string; description: string | null; language: string | null; html_url: string;
-  default_branch: string; stargazers_count: number; open_issues_count: number;
-  archived: boolean; private: boolean; created_at: string; updated_at: string;
-  pushed_at: string | null; topics?: string[];
-};
-type Issue = { number: number; title: string; state: string; html_url: string; pull_request?: unknown; labels?: Array<{ name: string }> };
-type Pull = { number: number; title: string; state: string; html_url: string; draft: boolean; updated_at: string };
-type Run = { name: string; status: string; conclusion: string | null; html_url: string; updated_at: string };
-async function githubGet<T>(url: string, token: string): Promise<T> {
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "RepoPilot-Ghost-Machine" },
-    cache: "no-store", signal: AbortSignal.timeout(10000),
-  });
-  if (!response.ok) throw new Error(response.status === 404 ? "Repository not found or not accessible to this GitHub account." : response.status === 403 || response.status === 429 ? "GitHub API rate or permission limit reached." : "GitHub could not provide repository data.");
-  return await response.json() as T;
-}
-
 const MODEL_CONTEXT_CHAR_BUDGET = 32_000;
 
 function isSameOriginRequest(request: NextRequest) {
@@ -124,37 +107,13 @@ export async function POST(request: NextRequest) {
   if (!userMessage) return NextResponse.json({ error: "Enter a non-empty message before sending." }, { status: 400 });
 
   try {
-    const root = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`;
-    const [repository, issues, pulls, runs, readme] = await Promise.all([
-      githubGet<GitHubRepo>(root, session.accessToken),
-      githubGet<Issue[]>(`${root}/issues?state=all&per_page=15`, session.accessToken),
-      githubGet<Pull[]>(`${root}/pulls?state=all&per_page=15`, session.accessToken),
-      githubGet<{ workflow_runs: Run[] }>(`${root}/actions/runs?per_page=8`, session.accessToken),
-      githubGet<{ content?: string; encoding?: string }>(`${root}/readme`, session.accessToken).catch(() => null),
-    ]);
-    let readmeText = "";
-    if (readme?.content && readme.encoding === "base64") {
-      try { readmeText = Buffer.from(readme.content.replace(/\n/g, ""), "base64").toString("utf8").slice(0, 10000); } catch { readmeText = ""; }
-    }
+    const { repository, context } = await loadChatRepositoryContext(owner, repoName, session.accessToken);
     const history = await loadWorkspaceAiChatMessages(session.login, repository.full_name).catch(() => []);
     const messages = selectModelContext(history, userMessage);
-    const context = {
-      repository: {
-        name: repository.full_name, description: repository.description, language: repository.language,
-        url: repository.html_url, defaultBranch: repository.default_branch, stars: repository.stargazers_count,
-        openIssuesCount: repository.open_issues_count, archived: repository.archived, private: repository.private,
-        createdAt: repository.created_at, updatedAt: repository.updated_at, pushedAt: repository.pushed_at,
-        topics: repository.topics || [],
-      },
-      issues: issues.filter((item) => !item.pull_request).map(({ number, title, state, html_url, labels }) => ({ number, title, state, url: html_url, labels: labels?.map((label) => label.name) || [] })),
-      pullRequests: pulls.map(({ number, title, state, html_url, draft, updated_at }) => ({ number, title, state, url: html_url, draft, updatedAt: updated_at })),
-      recentWorkflowRuns: runs.workflow_runs.map(({ name, status, conclusion, html_url, updated_at }) => ({ name, status, conclusion, url: html_url, updatedAt: updated_at })),
-      readme: readmeText || "README is unavailable.",
-    };
     const prompt = [
       "You are RepoPilot AI, a helpful software engineering assistant focused on the selected GitHub repository.",
       "Answer the user's question directly and conversationally. Use the repository context below. Give concrete, actionable explanations and examples when useful.",
-      "Be honest about evidence: the context contains repository metadata, a limited set of issues, pull requests, recent workflow runs, and README text. You have NOT inspected source files unless their contents are explicitly included. Never invent code, test results, secrets, security findings, or repository facts.",
+      "Be honest about evidence: the context contains repository metadata, a limited set of issues, pull requests, recent workflow runs, and README text. Null sections are unavailable, not evidence of zero issues, pull requests or workflow runs. You have NOT inspected source files unless their contents are explicitly included. Never invent code, test results, secrets, security findings, or repository facts.",
       "If asked about implementation details not present in context, say what is missing and suggest which file or code snippet the user can provide. Use Markdown for readable answers. Link to supplied GitHub URLs when relevant.",
       "Repository context:\n" + JSON.stringify(context),
     ].join("\n\n");
@@ -165,6 +124,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ reply, model: result.model, repository: repository.full_name, generatedAt: new Date().toISOString(), aiUsage }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     const failure = providerError(error);
+    console.warn("[ai-chat] Request failed", JSON.stringify({status: failure.status}));
     return NextResponse.json({ error: failure.message }, { status: failure.status });
   }
 }

@@ -26,6 +26,7 @@ for (const method of ["GET", "PUT", "POST", "DELETE"]) {
   const response = await request(settings, method, 401);
   assert.match(response.headers.get("cache-control"), /no-store/);
 }
+await request(settings + "?status=1", "GET", 401);
 const headers = { Cookie: cookie(account), Origin: origin };
 await request(settings, "PUT", 403, { headers: { ...headers, Origin: "https://evil.example" } });
 await request(settings, "DELETE", 403, { headers: { Cookie: cookie(account) } });

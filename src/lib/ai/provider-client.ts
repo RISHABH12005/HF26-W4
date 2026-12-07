@@ -34,7 +34,10 @@ async function call(provider: Provider, key: string, path: string, body?: unknow
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: "error", cache: "no-store", signal: AbortSignal.timeout(body === undefined ? 10000 : 90000),
     });
-  } catch { throw new ProviderError(502, "Could not reach the AI provider. Try again."); }
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") throw new ProviderError(504, "The AI provider took too long to respond. Try a shorter question or another model.");
+    throw new ProviderError(502, "Could not reach the AI provider. Try again.");
+  }
   if (!response.ok) {
     const status = response.status;
     throw new ProviderError(status === 429 ? 429 : status === 402 ? 402 : status === 401 || status === 403 ? 403 : status === 400 || status === 404 ? 400 : 502,

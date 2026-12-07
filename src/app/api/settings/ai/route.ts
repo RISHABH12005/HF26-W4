@@ -33,6 +33,7 @@ export async function GET(request: NextRequest) {
   if (!id) return credentialResponse({error:"Sign in again to manage AI."},401);
   try {
     const connection = await loadConnection(id);
+    if (request.nextUrl.searchParams.get("status") === "1") return credentialResponse(publicStatus(connection));
     const [quota, usage] = await Promise.all([connection ? getQuota(connection.provider, connection.apiKey) : Promise.resolve([]), loadModelUsage(id).catch(() => [])]);
     return credentialResponse({ ...publicStatus(connection), quota, usage });
   } catch (error) { return failure(error); }

@@ -9,6 +9,7 @@ import {
   Search, Send, Settings2, ShieldAlert, Sparkles, Star, Trash2, X,
 } from "lucide-react";
 import { deviceComplete, deviceOrganize, repositoryContext, readDevice, readDeviceSettings, writeDevice, deviceKey, type DeviceSettings } from "@/lib/ai/device-ai";
+import { PROVIDERS, type ConnectionStatus } from "@/lib/ai/provider-types";
 import OllamaKeySettings from "@/components/settings/ollama-key-settings";
 import type { ProjectStatus, Repository, RepositoryImportResponse } from "@/types/github/repository";
 
@@ -272,6 +273,23 @@ export default function RepoPilotDashboard() {
   const [aiChatSending, setAiChatSending] = useState(false);
   const [aiChatHistoryLoading, setAiChatHistoryLoading] = useState(false);
   const [aiChatError, setAiChatError] = useState("");
+  const [chatConnection, setChatConnection] = useState<ConnectionStatus | null>(null);
+  const [chatConnectionError, setChatConnectionError] = useState(false);
+  const chatOpen = aiSidebarOpen || pathname === "/ai-talk";
+  useEffect(() => {
+    if (!chatOpen || !username || deviceAccount !== username || device.mode !== "api") return;
+    const controller = new AbortController();
+    setChatConnection(null);
+    setChatConnectionError(false);
+    void fetch("/api/settings/ai?status=1", { cache: "no-store", signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error("Could not read connection");
+        const data = await response.json() as ConnectionStatus;
+        if (!controller.signal.aborted) setChatConnection(data);
+      })
+      .catch(() => { if (!controller.signal.aborted) setChatConnectionError(true); });
+    return () => controller.abort();
+  }, [chatOpen, username, deviceAccount, device.mode]);
   const [copiedChatIndex, setCopiedChatIndex] = useState<number | null>(null);
   const aiChatEndRef = useRef<HTMLDivElement>(null);
   const aiChatComposerRef = useRef<HTMLTextAreaElement>(null);
@@ -632,7 +650,7 @@ export default function RepoPilotDashboard() {
   const sendAiChatMessage = async (prompt?: string) => {
     const message = (prompt ?? aiChatInput).trim();
     const selectedRepository = aiChatRepositories.find((item) => item.id === aiChatRepositoryId) || aiChatRepositories[0];
-    if (!message || !selectedRepository || aiChatSending || aiChatHistoryLoading) return;
+    if (!message || !selectedRepository || aiChatSending || aiChatHistoryLoading || deviceAccount !== username) return;
     setAiChatMessages((items) => [...items, { role: "user", content: message }]);
     setAiChatInput("");
     setAiChatError("");
@@ -643,16 +661,20 @@ export default function RepoPilotDashboard() {
         const history=aiChatMessages.slice(-20);
         const reply=await deviceComplete(device.model,[{role:"system",content:"You are RepoPilot. Answer using the supplied metadata only; do not claim source inspection.\n"+JSON.stringify(repositoryContext(selectedRepository))},...history,{role:"user",content:message}]);
         const messages=[...aiChatMessages,{role:"user" as const,content:message},{role:"assistant" as const,content:reply}];
-        writeDevice(username,"chat:"+selectedRepository.fullName.toLowerCase(),messages);setAiChatMessages(messages);setAiUsage(u=>({...u,total:u.total+1,chats:u.chats+1}));return;
+        setAiChatMessages(messages);setAiUsage(u=>({...u,total:u.total+1,chats:u.chats+1}));
+        try { writeDevice(username,"chat:"+selectedRepository.fullName.toLowerCase(),messages); }
+        catch { setAiChatError("AI replied, but browser storage could not save this conversation."); }
+        return;
       }
       const response = await fetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ owner, repo: repoName, message }),
       });
-      const result = await response.json() as { reply?: string; model?: string; error?: string; aiUsage?: typeof aiUsage };
-      if (!response.ok) throw new Error(result.error || "AI Talk could not respond.");
-      setAiChatMessages((items) => [...items, { role: "assistant", content: result.reply || "I couldn't generate a reply." }]);
+      const result = await response.json().catch(() => ({})) as { reply?: string; model?: string; error?: string; aiUsage?: typeof aiUsage };
+      if (!response.ok) throw new Error(result.error || `AI Talk request failed (HTTP ${response.status}). Please retry.`);
+      if (!result.reply?.trim()) throw new Error("AI returned no text. Try again or choose another model in Settings.");
+      setAiChatMessages((items) => [...items, { role: "assistant", content: result.reply! }]);
       if (result.aiUsage) setAiUsage(result.aiUsage);
     } catch (cause) {
       setAiChatMessages((items) => items.length && items[items.length - 1]?.role === "user" ? items.slice(0, -1) : items);
@@ -661,6 +683,12 @@ export default function RepoPilotDashboard() {
     } finally {
       setAiChatSending(false);
     }
+  };
+
+  const openAiSettings = () => {
+    setAiSidebarOpen(false);
+    try { localStorage.setItem(`repopilot-ai-sidebar:${username.toLowerCase()}`, "false"); } catch { /* Navigation still works. */ }
+    router.push("/settings");
   };
 
   const copyAiChatMessage = async (message: string, index: number) => {
@@ -899,6 +927,12 @@ export default function RepoPilotDashboard() {
                   </div>
                 </div>
 
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#30363d] bg-[#161b22] px-3 py-2 text-xs" role="status">
+                  <span className="min-w-0 break-words text-[#c9d1d9]">
+                    {deviceAccount !== username ? "Loading AI preference…" : device.mode === "local" ? (device.model ? `Local AI · ${device.model}` : "Local AI · select and test a downloaded model") : chatConnectionError ? "Could not check API connection" : !chatConnection ? "Checking API connection…" : chatConnection.model ? `${chatConnection.provider ? PROVIDERS[chatConnection.provider].name : "API"} · ${chatConnection.model}` : chatConnection.configured ? "API key connected · test and select a model" : "No API key connected"}
+                  </span>
+                  <button type="button" onClick={openAiSettings} className="shrink-0 font-medium text-[#79c0ff] hover:underline">AI Settings</button>
+                </div>
                 <div className="mx-auto mt-4 grid w-full grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                   <div className="min-w-0">
                     <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[.12em] text-[#8b949e]">Conversation context</label>
@@ -920,7 +954,7 @@ export default function RepoPilotDashboard() {
                         </div>
                       </div>}
                     </div>
-                    <p className="mt-1.5 text-[10px] text-[#6e7681]">Answers are grounded in the selected repository&apos;s GitHub metadata and README.</p>
+                    <p className="mt-1.5 text-[10px] text-[#6e7681]">{device.mode === "local" ? "Answers use the selected repository’s loaded metadata." : "Answers use available repository metadata, activity and README."}</p>
                   </div>
                   {selectedAiRepository && <div className="hidden items-center gap-2 pb-1 text-[11px] text-[#8b949e] sm:flex"><span className="h-1.5 w-1.5 rounded-full bg-[#3fb950]"/>{selectedAiRepository.language || "GitHub repository"}<span className="text-[#484f58]">·</span>{selectedAiRepository.defaultBranch}</div>}
                 </div>
@@ -948,7 +982,7 @@ export default function RepoPilotDashboard() {
                       { title: "Find what needs attention", description: "Issues, blockers and delivery risks", prompt: "Review the available repository data and identify what needs attention first. Explain the evidence.", icon: ShieldAlert },
                       { title: "Investigate workflow failures", description: "Recent GitHub Actions runs", prompt: "Explain the recent workflow failures in this repository and recommend how to investigate and fix them.", icon: GitBranch },
                       { title: "Plan my next steps", description: "A practical engineering action plan", prompt: "Based on the available repository activity, what should I work on next? Give me a prioritized action plan.", icon: ListTodo },
-                    ].map(({ title, description, prompt, icon: Icon }) => <button key={title} type="button" disabled={!selectedAiRepository || aiChatSending} onClick={() => void sendAiChatMessage(prompt)} className="group flex min-h-[104px] items-start gap-3 rounded-2xl border border-[#30363d] bg-[#161b22]/85 p-4 text-left transition duration-150 hover:-translate-y-0.5 hover:border-[#8957e5]/65 hover:bg-[#211638]/65 hover:shadow-[0_10px_30px_rgba(0,0,0,.18)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8957e5] disabled:cursor-not-allowed disabled:opacity-50">
+                    ].map(({ title, description, prompt, icon: Icon }) => <button key={title} type="button" disabled={!selectedAiRepository || aiChatSending || aiChatHistoryLoading || deviceAccount !== username} onClick={() => void sendAiChatMessage(prompt)} className="group flex min-h-[104px] items-start gap-3 rounded-2xl border border-[#30363d] bg-[#161b22]/85 p-4 text-left transition duration-150 hover:-translate-y-0.5 hover:border-[#8957e5]/65 hover:bg-[#211638]/65 hover:shadow-[0_10px_30px_rgba(0,0,0,.18)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8957e5] disabled:cursor-not-allowed disabled:opacity-50">
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#8957e5]/30 bg-[#8957e5]/10 text-[#d2a8ff] transition group-hover:bg-[#8957e5]/20"><Icon size={17}/></span>
                       <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-[#e6edf3]">{title}</span><span className="mt-1 block text-xs leading-5 text-[#8b949e]">{description}</span></span>
                       <ChevronRight size={15} className="mt-1 shrink-0 text-[#6e7681] transition group-hover:translate-x-0.5 group-hover:text-[#d2a8ff]"/>
@@ -973,8 +1007,8 @@ export default function RepoPilotDashboard() {
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#8957e5]/35 bg-[#8957e5]/10 text-[#d2a8ff]"><Bot size={16}/></span>
                     <div className="rounded-2xl rounded-tl-md border border-[#30363d] bg-[#161b22] px-4 py-3"><div className="flex items-center gap-2 text-xs text-[#c9d1d9]"><LoaderCircle size={13} className="animate-spin text-[#d2a8ff]"/> RepoPilot is reviewing the repository…</div><div className="mt-2 flex gap-1"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#8957e5]"/><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#8957e5] [animation-delay:160ms]"/><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#8957e5] [animation-delay:320ms]"/></div></div>
                   </div>}
-                  {aiChatError && <div role="alert" className="ml-11 flex flex-col gap-2 rounded-xl border border-[#da3633]/40 bg-[#da3633]/10 p-3 text-xs text-[#ff7b72] sm:flex-row sm:items-center sm:justify-between"><span>{aiChatError}</span><button type="button" onClick={() => void sendAiChatMessage()} disabled={!aiChatInput.trim() || aiChatSending} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 self-start rounded-lg border border-[#da3633]/50 px-2.5 font-medium transition hover:bg-[#da3633]/10 disabled:opacity-40 sm:self-auto"><RefreshCw size={12}/> Retry</button></div>}
                 </section>}
+                {aiChatError && <div role="alert" className="mt-4 flex flex-col gap-2 rounded-xl border border-[#da3633]/40 bg-[#da3633]/10 p-3 text-xs text-[#ff7b72] sm:flex-row sm:items-center sm:justify-between"><span className="min-w-0 break-words">{aiChatError}</span><div className="flex shrink-0 flex-wrap gap-2"><button type="button" onClick={openAiSettings} className="rounded-lg border border-[#30363d] px-2.5 py-1.5 text-[#c9d1d9]">AI Settings</button><button type="button" onClick={() => void sendAiChatMessage()} disabled={!aiChatInput.trim() || aiChatSending} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 self-start rounded-lg border border-[#da3633]/50 px-2.5 font-medium transition hover:bg-[#da3633]/10 disabled:opacity-40 sm:self-auto"><RefreshCw size={12}/> Retry</button></div></div>}
                 <div ref={aiChatEndRef} />
               </div>
             </main>
@@ -982,13 +1016,13 @@ export default function RepoPilotDashboard() {
             <footer className="shrink-0 border-t border-[#30363d] bg-[#0d1117]/95 p-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur sm:p-4">
               <form onSubmit={(event) => { event.preventDefault(); void sendAiChatMessage(); }} className="mx-auto w-full max-w-5xl">
                 <div className="rounded-2xl border border-[#30363d] bg-[#161b22] p-2 shadow-[0_-10px_35px_rgba(0,0,0,.12)] transition focus-within:border-[#8957e5]/75 focus-within:shadow-[0_0_0_3px_rgba(137,87,229,.10)]">
-                  <textarea ref={aiChatComposerRef} value={aiChatInput} onChange={(event) => { setAiChatInput(event.target.value); if (aiChatError) setAiChatError(""); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void sendAiChatMessage(); } }} placeholder={selectedAiRepository ? `Ask anything about ${selectedAiRepository.name}…` : "Choose a repository to start asking questions…"} rows={2} disabled={!aiChatRepositories.length || aiChatSending || aiChatHistoryLoading} className="max-h-36 min-h-[54px] w-full resize-y bg-transparent px-3 py-2 text-sm leading-6 text-[#e6edf3] outline-none placeholder:text-[#6e7681] disabled:opacity-50"/>
+                  <textarea ref={aiChatComposerRef} value={aiChatInput} onChange={(event) => { setAiChatInput(event.target.value); if (aiChatError) setAiChatError(""); }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void sendAiChatMessage(); } }} placeholder={selectedAiRepository ? `Ask anything about ${selectedAiRepository.name}…` : "Choose a repository to start asking questions…"} rows={2} disabled={!aiChatRepositories.length || aiChatSending || aiChatHistoryLoading || deviceAccount !== username} className="max-h-36 min-h-[54px] w-full resize-y bg-transparent px-3 py-2 text-sm leading-6 text-[#e6edf3] outline-none placeholder:text-[#6e7681] disabled:opacity-50"/>
                   <div className="flex items-center justify-between gap-2 border-t border-[#30363d]/70 px-1 pt-2">
                     <div className="flex min-w-0 items-center gap-3 text-[10px] text-[#6e7681]"><span className="hidden items-center gap-1 sm:inline-flex"><kbd className="rounded border border-[#30363d] bg-[#0d1117] px-1.5 py-0.5 font-sans">Enter</kbd> to send</span><span className="hidden sm:inline">·</span><span><kbd className="rounded border border-[#30363d] bg-[#0d1117] px-1.5 py-0.5 font-sans">Shift + Enter</kbd> for new line</span><span className={`hidden tabular-nums sm:inline `}>{aiChatInput.length.toLocaleString()} characters</span></div>
-                    <button type="submit" disabled={!aiChatInput.trim() || !aiChatRepositories.length || aiChatSending || aiChatHistoryLoading} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-xl bg-[#8957e5] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#a371f7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c4a1ff] disabled:cursor-not-allowed disabled:opacity-40"><Send size={14}/><span>Send</span></button>
+                    <button type="submit" disabled={!aiChatInput.trim() || !aiChatRepositories.length || aiChatSending || aiChatHistoryLoading || deviceAccount !== username} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-xl bg-[#8957e5] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#a371f7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c4a1ff] disabled:cursor-not-allowed disabled:opacity-40"><Send size={14}/><span>Send</span></button>
                   </div>
                 </div>
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[10px] text-[#6e7681]"><span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-[#3fb950]"/> AI answers use GitHub metadata, recent activity and README.</span><span>Verify important recommendations before acting.</span></div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[10px] text-[#6e7681]"><span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-[#3fb950]"/> {device.mode === "local" ? "Local AI uses repository metadata already loaded from GitHub." : "AI answers use available GitHub metadata, recent activity and README."}</span><span>Verify important recommendations before acting.</span></div>
               </form>
             </footer>
           </aside>

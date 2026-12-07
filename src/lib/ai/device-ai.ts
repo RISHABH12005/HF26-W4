@@ -53,10 +53,11 @@ export async function deviceComplete(model: string, messages: DeviceMessage[], j
       body: JSON.stringify({ model, messages, stream: false, ...(json ? { format: "json" } : {}) }),
       signal: AbortSignal.timeout(180_000),
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") throw new Error("Local model took too long to answer. Try a smaller model or a shorter prompt.");
     throw new Error("Cannot reach Ollama on this device. Start Ollama, allow this website in OLLAMA_ORIGINS, and grant browser local-network access if prompted.");
   }
-  if (!response.ok) throw new Error(response.status === 404 ? "Local model not found. Download it with ollama pull first." : "Local Ollama returned HTTP " + response.status + ". Check the model and local server.");
+  if (!response.ok) throw new Error(response.status === 404 ? "Local model not found. Download it with ollama pull first." : response.status === 403 ? "Ollama blocked this website. Restart it using the setup command in AI Settings." : "Local Ollama returned HTTP " + response.status + ". Check the model and local server.");
   const data = await response.json();
   if (typeof data.message?.content !== "string" || !data.message.content.trim()) throw new Error("Local model returned an empty response.");
   return data.message.content.trim();
