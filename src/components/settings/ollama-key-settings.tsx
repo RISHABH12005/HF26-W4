@@ -101,16 +101,21 @@ export default function AiProviderSettings({ device, onDeviceChange }: { device:
   const exactModel=availableModels.some(m=>m.id===modelId);
   const filtered=availableModels
     .filter(m=>m.id.toLowerCase().includes(modelId.toLowerCase()) || m.billing.toLowerCase().includes(modelId.toLowerCase())).slice(0,8);
-  const previouslyUsed=snapshot.models.some(m=>m.id===modelId);
   const activateModel=()=>action("activate-model",async()=>{
     setModelError("");
     try {
-      const data=await mutate("POST",{action:previouslyUsed?"select":"test",model:modelId});
+      const data=await mutate("POST",{action:"test",model:modelId});
       setSnapshot(before=>({...before,...data}));setAdding(false);setQuery("");
       setMessage("AI is ready to use in AI Talk, Summary and Organize.");
     } catch(e) {
       setModelError(e instanceof Error ? e.message : "Could not activate this model. Try another model.");
     }
+  });
+  const retestModel=()=>action("retest-model",async()=>{
+    if (!snapshot.model) return;
+    const data=await mutate("POST",{action:"test",model:snapshot.model});
+    setSnapshot(before=>({...before,...data}));
+    setMessage("Model connection test passed. Longer requests still depend on provider permissions and quota.");
   });
   const remove=()=>action("remove",async()=>{if (!window.confirm("Disconnect this API key? AI will be unavailable until you reconnect.")) return;const data=await mutate("DELETE",{});setSnapshot(before=>({...before,...data,quota:[]}));setEditing(false);setAdding(false);setQuery("");setModelError("");setCandidates([]);setMessage("API key disconnected.");});
   const total=snapshot.usage.reduce((n,m)=>n+m.requests,0);
@@ -138,13 +143,13 @@ export default function AiProviderSettings({ device, onDeviceChange }: { device:
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 id="model-heading" className="font-semibold text-[#f0f6fc]">AI model</h3>
-          <p className="mt-1 text-xs leading-5 text-[#8b949e]">{snapshot.model ? "This model powers every AI feature." : "Your API key is connected. Choose one model to start using AI."}</p>
+          <p className="mt-1 text-xs leading-5 text-[#8b949e]">{snapshot.model ? "This model powers every AI feature. Provider access and quota can change after testing." : "Your API key is connected. Choose one model to start using AI."}</p>
         </div>
-        <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${snapshot.model?"bg-[#238636]/15 text-[#3fb950]":"bg-[#d29922]/15 text-[#e3b341]"}`}>{snapshot.model?<CheckCircle2 size={13}/>:<AlertCircle size={13}/>} {snapshot.model?"Ready to use":"Model needed"}</span>
+        <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${snapshot.model?"bg-[#238636]/15 text-[#3fb950]":"bg-[#d29922]/15 text-[#e3b341]"}`}>{snapshot.model?<CheckCircle2 size={13}/>:<AlertCircle size={13}/>} {snapshot.model?"Previously tested":"Model needed"}</span>
       </div>
       {snapshot.model && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#30363d] bg-[#161b22] p-3">
         <div className="min-w-0 flex-1"><p className="text-[11px] font-medium text-[#8b949e]">Current model</p><p className="mt-1 break-all text-sm font-semibold text-[#f0f6fc]">{snapshot.model}</p>{active&&<span className="mt-1 inline-block text-xs text-[#8b949e]">{active.billing}</span>}</div>
-        {!showPicker&&<button type="button" className={button} disabled={!!busy} onClick={()=>{setQuery("");setModelError("");setAdding(true);}}>Change model</button>}
+        {!showPicker&&<div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={!!busy} onClick={()=>void retestModel()}>{busy==="retest-model"?"Testing…":"Test connection"}</button><button type="button" className={button} disabled={!!busy} onClick={()=>{setQuery("");setModelError("");setAdding(true);}}>Change model</button></div>}
       </div>}
       {showPicker && <form className="space-y-3" onSubmit={e=>{e.preventDefault();if(isModel(modelId)&&modelId!==snapshot.model)void activateModel();}}>
         <div className="flex items-center justify-between gap-2">
@@ -171,7 +176,7 @@ export default function AiProviderSettings({ device, onDeviceChange }: { device:
           <button type="submit" className={primary+" inline-flex items-center justify-center gap-2"} disabled={!!busy||!isModel(modelId)||modelId===snapshot.model}>{busy==="activate-model"?<><LoaderCircle size={15} className="animate-spin"/> Activating…</>:modelId===snapshot.model?"Already in use":modelId&&!exactModel?"Use entered ID":"Use model"}</button>
           {snapshot.model&&<button type="button" className={button} disabled={!!busy} onClick={()=>{setAdding(false);setQuery("");setModelError("");}}>Cancel</button>}
         </div>
-        <p className="text-xs leading-5 text-[#8b949e]">New models are checked automatically with a short prompt; this may use provider quota or incur a small charge. No repository data is sent.</p>
+        <p className="text-xs leading-5 text-[#8b949e]">Models are checked with a short prompt whenever selected; this may use provider quota or incur a small charge. No repository data is sent.</p>
       </form>}
     </section>}
     {snapshot.configured && <div className="grid gap-3 sm:grid-cols-2">

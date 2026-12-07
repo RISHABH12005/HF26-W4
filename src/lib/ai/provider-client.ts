@@ -18,7 +18,9 @@ const bases = {
 } as const;
 export class ProviderError extends Error {
   status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  readonly upstreamStatus?: number;
+  readonly category?: string;
+  constructor(status: number, message: string, upstreamStatus?: number, category?: string) { super(message); this.status = status; this.upstreamStatus = upstreamStatus; this.category = category; }
 }
 export function providerError(error: unknown) {
   return error instanceof ProviderError ? error : new ProviderError(502, "The AI provider is unavailable. Try again.");
@@ -40,12 +42,31 @@ async function call(provider: Provider, key: string, path: string, body?: unknow
   }
   if (!response.ok) {
     const status = response.status;
-    throw new ProviderError(status === 429 ? 429 : status === 402 ? 402 : status === 401 || status === 403 ? 403 : status === 400 || status === 404 ? 400 : 502,
-      status === 401 || status === 403 ? "Provider denied access. Check your key and model permissions."
-      : status === 402 ? "This model requires available credits or billing."
-      : status === 429 ? "Provider quota or rate limit reached. Try again later."
-      : status === 400 || status === 404 ? "This model or request is not supported by your provider."
-      : "The AI provider is temporarily unavailable.");
+    const name = PROVIDERS[provider].name;
+    // Interpret known provider signals without echoing raw response bodies: those
+    // can contain prompts, API keys, private metadata or upstream diagnostics.
+    if (status === 401) throw new ProviderError(403, name + " rejected the API key (HTTP 401). Reconnect a valid key in AI Settings.", status, "authentication");
+    if (status === 403 || status === 404 || status === 400) {
+      const data = record(await response.json().catch(()=>null));
+      const error = record(data.error);
+      const metadata = record(error.metadata);
+      const signal = [text(data.error), text(error.message), text(error.type), text(error.code), text(error.status), text(metadata.guardrail_type), text(metadata.guardrail_name), text(data.message)].join(" ").slice(0,4000);
+      if (/guardrail|moderat(?:ion|ed)|content.policy|safety.policy|sensitive.info|prompt.injection/i.test(signal)) {
+        throw new ProviderError(403, name + " blocked this AI request under a provider or account policy (HTTP " + status + "). Review the provider's policy and permitted data before retrying.", status, "policy");
+      }
+      if (/privacy|data.policy|data.retention|zero.data.retention|training.policy|data.collection/i.test(signal)) {
+        throw new ProviderError(403, name + " could not use this model under your account's data privacy or retention policy (HTTP " + status + "). Review the allowed model endpoints and privacy settings; no policy was changed.", status, "privacy");
+      }
+      if (status === 403) {
+        const region = /region|country|geograph|location|jurisdiction/i.test(signal);
+        throw new ProviderError(403, name + (region ? " denied access from the request region (HTTP 403). Check provider availability in your region." : " refused this request (HTTP 403). The key may be connected, but the model or request is not permitted. Check model access and account restrictions in the provider, then retest in AI Settings."), status, region ? "region" : "access");
+      }
+      throw new ProviderError(400, name + " does not support this model or request (HTTP " + status + "). Check model availability in AI Settings.", status, "unsupported");
+    }
+    throw new ProviderError(status === 429 ? 429 : status === 402 ? 402 : 502,
+      status === 402 ? name + " requires available credits or billing for this request."
+      : status === 429 ? name + " quota or rate limit reached. Try again later."
+      : name + " is temporarily unavailable.", status, status === 429 ? "rate-limit" : status === 402 ? "billing" : "unavailable");
   }
   try { return record(await response.json()); } catch { throw new ProviderError(502, "Provider returned an invalid response."); }
 }

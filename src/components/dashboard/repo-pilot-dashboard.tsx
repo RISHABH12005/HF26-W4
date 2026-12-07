@@ -1097,7 +1097,10 @@ export default function RepoPilotDashboard() {
                     </div>
                   </> : <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-xs font-medium text-[#c9d1d9]">AI organization is not generated yet</p><p className="mt-1 text-xs text-[#8b949e]">Generate recommendations from your repository activity and workflow data.</p></div><button type="button" onClick={() => void organizeAllRepositories()} disabled={organizing || repositories.length === 0} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-[#8957e5]/60 bg-[#8957e5]/10 px-3 text-xs font-medium text-[#d2a8ff] hover:bg-[#8957e5]/20 disabled:opacity-50">{organizing ? <LoaderCircle size={14} className="animate-spin"/> : <Sparkles size={14}/>} {organizing ? "Organizing…" : "Generate AI suggestions"}</button></div>}
                 </div>}
-                {organizationError && <p role="alert" className="mt-3 text-sm text-[#ff7b72]">{organizationError}</p>}
+                {organizationError && <div className="mt-3 rounded-lg border border-[#da3633]/40 bg-[#da3633]/10 p-3">
+                  <div role="alert" className="flex items-start gap-2"><AlertCircle size={17} className="mt-0.5 shrink-0 text-[#ff7b72]"/><div className="min-w-0"><p className="text-sm font-semibold text-[#ff7b72]">AI organization could not finish</p><p className="mt-1 break-words text-sm leading-5 text-[#ff7b72]">{organizationError}</p><p className="mt-2 text-xs text-[#8b949e]">Your saved manual statuses and any previous recommendations are unchanged.</p></div></div>
+                  <div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={()=>navigateTo("Settings")} className="inline-flex items-center gap-1.5 rounded-md border border-[#30363d] px-3 py-2 text-xs text-[#79c0ff] hover:bg-[#21262d]"><Settings2 size={14}/> AI Settings</button><button type="button" disabled={organizing} onClick={()=>void organizeAllRepositories()} className="inline-flex items-center gap-1.5 rounded-md border border-[#30363d] px-3 py-2 text-xs text-[#c9d1d9] hover:bg-[#21262d] disabled:opacity-50"><RefreshCw size={14}/> Retry organization</button></div>
+                </div>}
               </div>
             </section>
             <div className="mt-3">

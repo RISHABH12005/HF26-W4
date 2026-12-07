@@ -101,7 +101,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ projects, model: connection.model, generatedAt: new Date().toISOString(), aiUsage }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     const failure = providerError(error);
-    console.warn("[ai-organize] Request failed", JSON.stringify({status: failure.status}));
+    console.warn("[ai-organize] Request failed", JSON.stringify({status: failure.status, upstreamStatus: failure.upstreamStatus, category: failure.category, provider: connection.provider}));
     return NextResponse.json({ error: failure.message }, { status: failure.status });
   }
 }

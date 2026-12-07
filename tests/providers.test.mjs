@@ -52,3 +52,19 @@ test("model output redacts accidental credential echoes",async()=>{
   const output=await complete({githubId:1,provider:"ollama",apiKey,model:"chosen"},message,{},async()=>response({message:{content:"echo "+apiKey}}));
   assert.equal(output.text,"echo [redacted]");
 });
+
+test("provider 401 is distinguished from 403 and policy errors do not expose raw details",async()=>{
+  const connection={githubId:1,provider:"openrouter",apiKey,model:"chosen"};
+  for(const [status,body,pattern,category] of [
+    [401,{error:{message:"private "+apiKey}},/rejected the API key.*HTTP 401/,"authentication"],
+    [403,{error:{message:"Request blocked by guardrail: "+apiKey}},/blocked this AI request under a provider or account policy/,"policy"],
+    [403,{error:{message:"No endpoints found matching your data privacy policy"}},/data privacy or retention policy/,"privacy"],
+    [403,{error:{message:"Country not supported"}},/request region/,"region"],
+    [403,{error:{message:"access denied "+apiKey}},/refused this request.*HTTP 403/,"access"],
+    [404,{error:{message:"model not found"}},/does not support this model/,"unsupported"]
+  ]) {
+    let calls=0;
+    await assert.rejects(complete(connection,message,{},async()=>{calls++;return response(body,status);}),e=>pattern.test(e.message)&&e.upstreamStatus===status&&e.category===category&&!e.message.includes(apiKey));
+    assert.equal(calls,1);
+  }
+});
