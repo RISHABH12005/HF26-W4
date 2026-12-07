@@ -44,13 +44,18 @@ export async function discoverLocalModels(fetcher: typeof fetch = fetch): Promis
   }
   return [...models.values()].sort((a,b)=>a.name.localeCompare(b.name));
 }
-export async function deviceComplete(model: string, messages: DeviceMessage[], json = false, fetcher: typeof fetch = fetch, options?: { num_ctx?: number; num_predict?: number }): Promise<string> {
+type LocalOptions = { num_ctx?: number; num_predict?: number };
+class LocalAnswerError extends Error {
+  constructor(message: string) { super(message); }
+}
+class LocalThinkingUnsupportedError extends Error {}
+export async function deviceComplete(model: string, messages: DeviceMessage[], json = false, fetcher: typeof fetch = fetch, options?: LocalOptions, think?: boolean): Promise<string> {
   if (!isLocalModel(model)) throw new Error("Choose a downloaded local model in Settings (not an Ollama cloud model).");
   let response: Response;
   try {
     response = await fetcher(localEndpoint + "/api/chat", {
       method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", redirect: "error",
-      body: JSON.stringify({ model, messages, stream: false, ...(json ? { format: "json" } : {}), ...(options ? { options } : {}) }),
+      body: JSON.stringify({ model, messages, stream: false, ...(json ? { format: "json" } : {}), ...(options ? { options } : {}), ...(think !== undefined ? { think } : {}) }),
       signal: AbortSignal.timeout(180_000),
     });
   } catch (error) {
@@ -62,19 +67,39 @@ export async function deviceComplete(model: string, messages: DeviceMessage[], j
     if (response.status === 403) throw new Error("Ollama blocked this website. Restart it using the setup command in AI Settings.");
     const data = await response.json().catch(() => null);
     const detail = typeof data?.error === "string" ? data.error.replace(/\s+/g," ").trim().slice(0,500) : "";
+    if (response.status === 400 && think !== undefined && /does not support thinking|thinking.*not supported|unsupported.*think|invalid.*think/i.test(detail)) {
+      throw new LocalThinkingUnsupportedError("This Ollama model does not support the requested thinking setting.");
+    }
     const message = "Ollama HTTP " + response.status + (detail ? ": " + detail : ".");
     if (/out of memory|not enough (?:system )?(?:memory|ram|vram)|requires more (?:system )?memory|unable to allocate|failed to allocate|cannot allocate|insufficient memory|cuda.*memory/i.test(detail)) {
       throw new Error(message + " — Try closing other apps or choosing a smaller or quantized model.");
     }
     throw new Error(message + " Check the Ollama terminal for details and try running the model directly.");
   }
-  const data = await response.json();
-  if (typeof data.message?.content !== "string" || !data.message.content.trim()) throw new Error("Local model returned an empty response.");
-  return data.message.content.trim();
+  const data = await response.json().catch(() => null);
+  const content = typeof data?.message?.content === "string" ? data.message.content.trim() : "";
+  // Some older/imported reasoning models emit their trace in content instead.
+  // Never accept a trace alone as a completed answer.
+  const answer = content.replace(/^<think>[\s\S]*?<\/think>\s*/i,"").trim();
+  const reasoningOnly = /^<think>/i.test(answer) || (!answer && (Boolean(content) || (typeof data?.message?.thinking === "string" && Boolean(data.message.thinking.trim()))));
+  if (reasoningOnly || (!answer && data?.done_reason === "length")) {
+    throw new LocalAnswerError("The local model stopped before producing a final answer (reasoning only or generation limit reached). Try a shorter prompt or a model with less reasoning.");
+  }
+  if (!answer) throw new Error("Local model returned no text answer. Check Ollama or try another text model.");
+  return answer;
 }
-/** A short, low-context test; longer AI tasks may need more memory. */
-export function testLocalModel(model: string, fetcher: typeof fetch = fetch) {
-  return deviceComplete(model,[{role:"user",content:"Reply with OK."}],false,fetcher,{num_ctx:2048,num_predict:128});
+/** A short connection test, with a bounded retry for thinking-only answers. */
+export async function testLocalModel(model: string, fetcher: typeof fetch = fetch) {
+  const messages: DeviceMessage[] = [{role:"user",content:"Reply with only OK."}];
+  const options = {num_ctx:2048,num_predict:1024};
+  let think: boolean | undefined = false;
+  try {
+    return await deviceComplete(model,messages,false,fetcher,options,think);
+  } catch (error) {
+    if (error instanceof LocalThinkingUnsupportedError) think = undefined;
+    else if (!(error instanceof LocalAnswerError)) throw error;
+    return deviceComplete(model,messages,false,fetcher,{num_ctx:4096,num_predict:2048},think);
+  }
 }
 export function repositoryContext(repo: Repository) {
   const { id, fullName, description, language, stars, updatedAt, pushedAt, archived, openIssues, topics, status, url, defaultBranch } = repo;
