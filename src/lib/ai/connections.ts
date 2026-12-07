@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getWorkspaceSql } from "@/lib/workspace/database";
 import { credentialAccount, credentialResponse, isCredentialMutation } from "./credentials";
 import { decryptCredential, encryptCredential } from "./credential-crypto";
-import { isModel, isProvider, PROVIDERS, type Provider, type ModelOption, type ConnectionStatus, type ModelUsage } from "./provider-types";
+import { isModel, isProvider, type Provider, type ModelOption, type ConnectionStatus, type ModelUsage } from "./provider-types";
+import { readModelState } from "./model-storage";
 import { complete, type AiConnection, type Message, type Completion, ProviderError } from "./provider-client";
 
 type Stored = { githubId: number; apiKey: string; ciphertext: string; provider: Provider; model: string | null; models: ModelOption[] };
@@ -22,12 +23,8 @@ export async function loadConnection(githubId: number): Promise<Stored | null> {
     if (row.provider !== "ollama") throw new Error("Invalid legacy provider");
     apiKey = decoded;
   }
-  const models: ModelOption[] = (Array.isArray(row.verified_models) ? row.verified_models : []).flatMap((m: unknown) => {
-    if (!m || typeof m !== "object" || !("id" in m) || !isModel(m.id) || m.id.includes(apiKey)) return [];
-    const billing = "billing" in m && ["Free model", "Paid", "Paid / credits", "Plan dependent", "Plan / credits"].includes(String(m.billing)) ? String(m.billing) : PROVIDERS[row.provider as Provider].billing;
-    return [{ id: m.id, billing }];
-  }).slice(0,20);
-  return { githubId, apiKey, ciphertext: String(row.encrypted_key), provider: row.provider, model: models.some(m=>m.id===row.selected_model) ? row.selected_model as string : null, models };
+  const state = readModelState(row.verified_models, row.selected_model, row.provider, apiKey);
+  return { githubId, apiKey, ciphertext: String(row.encrypted_key), provider: row.provider, ...state };
 }
 export function publicStatus(connection: Stored | null): ConnectionStatus {
   return connection ? { configured: true, provider: connection.provider, model: connection.model, models: connection.models } : { configured: false, provider: null, model: null, models: [] };
@@ -46,10 +43,13 @@ export async function selectModel(connection: Stored, option: ModelOption, verif
   else if (!models.some(m=>m.id===option.id)) throw new ProviderError(400,"Verify this model before selecting it.");
   const sql = getWorkspaceSql();
   const rows = await sql`UPDATE repopilot_private.ollama_credentials SET selected_model = ${option.id},
-    verified_models = ${JSON.stringify(models)}::jsonb, updated_at = now()
-    WHERE github_id = ${connection.githubId} AND encrypted_key = ${connection.ciphertext} RETURNING github_id`;
+    verified_models = ${sql.json(models)}, updated_at = now()
+    WHERE github_id = ${connection.githubId} AND encrypted_key = ${connection.ciphertext} RETURNING selected_model, verified_models`;
   if (!rows.length) throw new ProviderError(409,"Connection changed. Refresh Settings and retry.");
-  return publicStatus({...connection, model: option.id, models});
+  // Return the persisted state, not the optimistic input, so Settings and AI routes agree.
+  const saved = readModelState(rows[0].verified_models, rows[0].selected_model, connection.provider, connection.apiKey);
+  if (saved.model !== option.id) throw new ProviderError(503,"The model could not be saved. Please retry activation.");
+  return publicStatus({...connection, ...saved});
 }
 export async function requireAiConnection(request: NextRequest): Promise<AiConnection | NextResponse> {
   const githubId = credentialAccount(request);
