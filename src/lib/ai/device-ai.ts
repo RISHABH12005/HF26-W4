@@ -19,6 +19,31 @@ export function readDeviceSettings(account: string): DeviceSettings {
 export function isLocalModel(model: unknown): model is string {
   return isModel(model) && !/(?:^|[:/-])cloud(?:$|[:/-])/i.test(model);
 }
+export type LocalModel = { name: string; size: number | null };
+/** Read only the installed model catalog from the user's loopback server. */
+export async function discoverLocalModels(fetcher: typeof fetch = fetch): Promise<LocalModel[]> {
+  let response: Response;
+  try {
+    response = await fetcher(localEndpoint + "/api/tags", {
+      method: "GET", credentials: "omit", redirect: "error", cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new Error("Could not reach Ollama. Check that the setup terminal is still running and allow local network access if your browser asks.");
+  }
+  if (!response.ok) throw new Error(response.status === 403
+    ? "Ollama blocked this website. Restart it using the command in Step 2."
+    : "Ollama returned HTTP " + response.status + ". Check the setup terminal.");
+  const data = await response.json();
+  if (!Array.isArray(data?.models)) throw new Error("Ollama returned an invalid model list.");
+  const models = new Map<string,LocalModel>();
+  for (const item of data.models) {
+    const name = item?.name || item?.model;
+    if (!isLocalModel(name) || item?.remote_host || item?.remote_model) continue;
+    models.set(name,{name,size:typeof item.size === "number" && Number.isFinite(item.size) && item.size > 0 ? item.size : null});
+  }
+  return [...models.values()].sort((a,b)=>a.name.localeCompare(b.name));
+}
 export async function deviceComplete(model: string, messages: DeviceMessage[], json = false, fetcher: typeof fetch = fetch): Promise<string> {
   if (!isLocalModel(model)) throw new Error("Choose a downloaded local model in Settings (not an Ollama cloud model).");
   let response: Response;

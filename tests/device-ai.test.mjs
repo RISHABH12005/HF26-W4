@@ -32,3 +32,14 @@ test("organization validates exact repository IDs, statuses and priorities",()=>
   assert.throws(()=>validateSuggestions(JSON.stringify({projects:[good,{...good}]}),[{id:1},{id:2}]));
   assert.throws(()=>validateSuggestions(JSON.stringify({projects:[{...good,priority:"2"}]}),[{id:1}]));
 });
+test("installed-model discovery uses loopback and excludes cloud or remote models",async()=>{
+  const {discoverLocalModels}=await import("../src/lib/ai/device-ai.ts");
+  const result=await discoverLocalModels(async(url,opts)=>{
+    assert.equal(url,"http://127.0.0.1:11434/api/tags");
+    assert.equal(opts.method,"GET");assert.equal(opts.credentials,"omit");
+    assert.equal(opts.redirect,"error");
+    return Response.json({models:[{name:"llama3.2:latest",size:2000000000},{name:"gemma:cloud"},{name:"remote-model",remote_host:"https://ollama.com"},{model:"qwen2.5:7b",size:4000000000}]});
+  });
+  assert.deepEqual(result,[{name:"llama3.2:latest",size:2000000000},{name:"qwen2.5:7b",size:4000000000}]);
+  await assert.rejects(discoverLocalModels(async()=>new Response(null,{status:403})),/blocked/);
+});

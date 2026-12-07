@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, KeyRound, RefreshCw, Plus, Sparkles, X } from "lucide-react";
 import { PROVIDERS, percentage, resolveProvider, type ModelOption, type ConnectionStatus, type ProviderQuota, type ModelUsage } from "@/lib/ai/provider-types";
 
-import { deviceComplete, isLocalModel, type DeviceSettings } from "@/lib/ai/device-ai";
+import type { DeviceSettings } from "@/lib/ai/device-ai";
+import LocalAiSetup from "./local-ai-setup";
 
 type Snapshot = ConnectionStatus & { quota: ProviderQuota[]; usage: ModelUsage[] };
 const endpoint = "/api/settings/ai";
@@ -21,7 +22,6 @@ export default function AiProviderSettings({ device, onDeviceChange }: { device:
   const [snapshot,setSnapshot] = useState<Snapshot>(empty);
   const [loaded,setLoaded] = useState(false);
   const [provider,setProvider] = useState("");
-  const [localModel,setLocalModel] = useState(device.model);
   const [editing,setEditing] = useState(false);
   const [adding,setAdding] = useState(false);
   const [candidates,setCandidates] = useState<ModelOption[]>([]);
@@ -97,13 +97,7 @@ export default function AiProviderSettings({ device, onDeviceChange }: { device:
       <div><p className="text-sm font-semibold">AI mode</p><p className="text-xs text-[#8b949e]">{device.mode==="local"?"Local device · no API key":"API key · cloud provider"}</p></div>
       <button type="button" role="switch" aria-label="Use local AI mode" aria-checked={device.mode==="local"} disabled={!!busy} onClick={()=>{try {onDeviceChange({...device,mode:device.mode==="api"?"local":"api"});setMessage("");setError(false);}catch(e){setError(true);setMessage(e instanceof Error?e.message:"Device storage is unavailable.");}}} className={button+" inline-flex items-center gap-2"}><span>API</span><span className={`relative h-6 w-11 rounded-full ${device.mode==="local"?"bg-[#238636]":"bg-[#30363d]"}`}><span className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-transform ${device.mode==="local"?"translate-x-6":"translate-x-1"}`} style={{left:0}}/></span><span>Local</span></button>
     </div>
-    {device.mode==="local" ? <div className="space-y-3">
-      <label className="block space-y-1 text-sm">Local model<input className={inputStyle} value={localModel} onChange={e=>setLocalModel(e.target.value)} placeholder={device.model || "e.g. llama3.2"} maxLength={200}/></label>
-      <p className="text-xs leading-5 text-[#8b949e]">Start Ollama on your device, download a model, and set OLLAMA_ORIGINS to the RepoPilot website origin (https://repopilot-9tal.onrender.com) before starting Ollama. Set OLLAMA_NO_CLOUD=1 to disable cloud inference. Allow local network access in your browser if prompted. Local mode uses the repository metadata already loaded from GitHub; no inference requests go to Render.</p>
-      <button className={primary} disabled={!!busy || !isLocalModel((localModel || device.model).trim())} onClick={()=>void action("local",async()=>{const model=(localModel || device.model).trim();await deviceComplete(model,[{role:"user",content:"Reply OK."}]);onDeviceChange({...device,model});setMessage("Local model tested and saved on this device.");})}>{busy==="local"?"Testing local model…":"Test and use local model"}</button>
-      {device.model&&<p className="text-sm text-[#3fb950]">Saved local model: {device.model}</p>}
-      <p className="text-xs text-[#8b949e]">Local workspace data and chat history are stored in this browser, separately from cloud workspace data.</p>
-    </div> : <>
+    {device.mode==="local" ? <LocalAiSetup device={device} busy={busy} action={action} onDeviceChange={onDeviceChange} onMessage={setMessage}/> : <>
     {snapshot.configured && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#238636]/40 bg-[#238636]/10 p-3"><div className="flex items-center gap-2 text-sm text-[#3fb950]"><CheckCircle2 size={17}/><strong>{snapshot.provider && PROVIDERS[snapshot.provider].name}</strong><span className="text-[#8b949e]">· {snapshot.model ? "ready" : "key connected — select a model"}</span></div><div className="flex gap-2"><button className={button} disabled={!!busy} onClick={()=>{if(snapshot.provider)setProvider(PROVIDERS[snapshot.provider].name);setEditing(!editing);}}>Change provider / key</button><button className={button+" text-[#ff7b72]"} disabled={!!busy} onClick={()=>void remove()}>Disconnect</button></div></div>}
     {(!snapshot.configured || editing) && <form className="grid gap-3 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();void connectKey();}} autoComplete="off">
       <label className="space-y-1 text-sm text-[#c9d1d9]">Provider<input className={inputStyle} value={provider} disabled={!!busy} onChange={e=>setProvider(e.target.value)} placeholder="Type provider name" required maxLength={80}/></label>
