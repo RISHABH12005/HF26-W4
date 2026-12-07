@@ -95,34 +95,10 @@ export async function loadWorkspaceAiChatMessages(githubLogin: string, repositor
     });
   }
 
-  // One-time compatibility migration: older builds stored up to 60 chat turns
-  // inside the autosaved workspace JSON. Move those messages into the history table.
-  const legacy = await sql`
-    SELECT workspace->'aiChatMessages' AS messages
-    FROM public.ghost_machine_workspace_state
-    WHERE github_login = ${login}
-    LIMIT 1
-  `;
-  const raw = legacy[0]?.messages as unknown;
-  const parsed = typeof raw === "string" ? JSON.parse(raw) as unknown : raw;
-  const legacyMessages: WorkspaceAiChatMessage[] = Array.isArray(parsed) ? parsed.flatMap((entry): WorkspaceAiChatMessage[] => {
-    if (!entry || typeof entry !== "object") return [];
-    const item = entry as Record<string, unknown>;
-    if ((item.role !== "user" && item.role !== "assistant") || typeof item.content !== "string" || !item.content.trim()) return [];
-    return [{ role: item.role as WorkspaceAiChatMessage["role"], content: item.content }];
-  }) : [];
-  if (legacyMessages.length) {
-    await sql.begin(async (transaction) => {
-      for (const message of legacyMessages) {
-        await transaction`
-          INSERT INTO public.ghost_machine_ai_chat_messages
-            (github_login, repository_full_name, conversation_id, role, content)
-          VALUES (${login}, ${repository}, 'default', ${message.role}, ${message.content})
-        `;
-      }
-    });
-  }
-  return legacyMessages;
+  // Legacy workspace-level chat has no repository identity. Do not copy it
+  // into newly selected repositories or use it as evidence for unrelated questions.
+  // The old stored value is left untouched.
+  return [];
 }
 
 /** Save both sides of a successful AI turn and increment the account usage counter atomically. */

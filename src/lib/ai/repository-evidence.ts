@@ -1,3 +1,4 @@
+import { queryTerms, rankChatPaths } from "./chat-grounding.ts";
 import { ProviderError } from "./provider-client.ts";
 import { type EngineeringEvidence, type FileSample, validRepoName } from "./engineering-analysis.ts";
 
@@ -28,15 +29,23 @@ function kind(path:string) {
   return null;
 }
 type TreeFile={path:string;sha:string;size:number;kind:string};
-export function chooseFileSamples(tree:unknown,depth:"portfolio"|"detail"):TreeFile[] {
-  const entries=list(tree)||[];
-  const eligible=entries.flatMap(f=>{
-    const path=typeof f.path==="string"?f.path:""; const category=kind(path);
+function eligibleFiles(tree:unknown,chat=false):TreeFile[] {
+  return (list(tree)||[]).flatMap(f=>{
+    const path=typeof f.path==="string"?f.path:"";
+    const category=kind(path) || (chat && /\.(?:md|rst|txt|json|ya?ml|toml|ini|conf|xml|sql|kt|kts|swift|vue|svelte|sh|ps1|dart|html|css|h|hpp|cxx|ex|exs|scala)$/i.test(path) ? "related file" : null);
     return f.type==="blob" && (f.mode==="100644"||f.mode==="100755") && safePath(path) && category && typeof f.sha==="string" && /^[0-9a-f]{40}$/i.test(f.sha) && typeof f.size==="number" && f.size>0 && f.size<=65_536 ? [{path,sha:f.sha,size:f.size,kind:category}]:[];
   }).sort((a,b)=>{const rank=(p:string)=>/^(?:src|app|lib|server|client|backend|frontend)\//i.test(p)?0:1;return rank(a.path)-rank(b.path)||a.path.split("/").length-b.path.split("/").length||a.path.localeCompare(b.path);});
-  const categories=depth==="portfolio"?["README","manifest","source","test"]:["README","manifest","source","test","workflow","deployment","documentation","source"];
+}
+export function chooseFileSamples(tree:unknown,depth:"portfolio"|"detail",question="",requestedPaths?:string[]):TreeFile[] {
+  const eligible=eligibleFiles(tree,Boolean(question)||requestedPaths!==undefined);
   const chosen:TreeFile[]=[];
-  for(const category of categories) {const item=eligible.find(f=>f.kind===category&&!chosen.includes(f));if(item)chosen.push(item);}
+  const selected=requestedPaths??(question?rankChatPaths(eligible.map(f=>f.path),question):[]);
+  for(const path of selected.slice(0,4)){
+    const item=eligible.find(f=>f.path===path);
+    if(item&&!chosen.includes(item))chosen.push(item);
+  }
+  const categories=depth==="portfolio"?["README","manifest","source","test"]:["README","manifest","source","test","workflow","deployment","documentation","source"];
+  for(const category of categories) {const item=eligible.find(f=>f.kind===category&&!chosen.includes(f));if(item && chosen.length<(depth==="detail"?8:4))chosen.push(item);}
   return chosen;
 }
 
@@ -47,7 +56,20 @@ async function readGitHub(url:string,token:string,fetcher:typeof fetch,required=
   if(!response.ok){if(required)throw new ProviderError(response.status===401?401:response.status===404?404:502,"Repository evidence is not accessible from GitHub (HTTP "+response.status+").");return null;}
   try{return await response.json();}catch{if(required)throw new ProviderError(502,"Invalid GitHub repository response.");return null;}
 }
-export async function collectEngineeringEvidence(owner:string,repo:string,token:string,depth:"portfolio"|"detail",fetcher:typeof fetch=fetch):Promise<EngineeringEvidence> {
+/** Send only eligible repository paths to the signed-in browser for private local ranking. */
+export async function collectEngineeringFileIndex(owner:string,repo:string,token:string,fetcher:typeof fetch=fetch){
+  if(!validRepoName(owner,repo))throw new ProviderError(400,"Invalid repository owner or name.");
+  const root="https://api.github.com/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo);
+  const meta=obj(await readGitHub(root,token,fetcher,true));
+  const branch=str(meta.default_branch,180);
+  if(!num(meta.id)||!branch)throw new ProviderError(502,"GitHub did not return valid repository identity.");
+  const tree=obj(await readGitHub(root+"/git/trees/"+encodeURIComponent(branch)+"?recursive=1",token,fetcher));
+  const files=eligibleFiles(tree.tree,true);
+  // Exclude path names that redaction would alter; never transmit them as hints.
+  const paths=files.map(f=>f.path).filter(p=>str(p,180)===p).slice(0,5000);
+  return {id:num(meta.id),paths};
+}
+export async function collectEngineeringEvidence(owner:string,repo:string,token:string,depth:"portfolio"|"detail",fetcher:typeof fetch=fetch,question="",requestedPaths?:string[]):Promise<EngineeringEvidence> {
   if(!validRepoName(owner,repo))throw new ProviderError(400,"Invalid repository owner or name.");
   const root="https://api.github.com/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo);
   const get=(path:string,required=false)=>readGitHub(root+path,token,fetcher,required);
@@ -67,7 +89,7 @@ export async function collectEngineeringEvidence(owner:string,repo:string,token:
   const entries=list(obj(treeRaw).tree);
   const paths=(entries||[]).filter(f=>f.type==="blob"&&typeof f.path==="string"&&safePath(f.path)).map(f=>str(f.path,180));
   const pick=(check:(p:string)=>boolean)=>paths.filter(check).slice(0,detail?10:3);
-  const samples=chooseFileSamples(entries,depth);
+  const samples=chooseFileSamples(entries,depth,question,requestedPaths);
   const files:FileSample[]=[];
   // Fetch at most eight immutable blobs, with a small sample from each.
   await Promise.all(samples.map(async sample=>{
@@ -76,8 +98,15 @@ export async function collectEngineeringEvidence(owner:string,repo:string,token:
     const raw=Buffer.from(data.content.replace(/\s/g,""),"base64").toString("utf8");
     if(raw.includes("\u0000")||raw.includes("\uFFFD"))return;
     const clean=redactEvidence(raw);
-    const max=detail?1100:350;
-    files.push({path:str(sample.path,180),kind:sample.kind,excerpt:clean.slice(0,max),truncated:clean.length>max});
+    const max=detail?(question||requestedPaths!==undefined?1800:1100):350;
+    // For chat, center the excerpt around a matching symbol or term when possible.
+    // Do not claim exact line numbers: redaction can change source length.
+    const terms=question?queryTerms(question):[];
+    const lower=clean.toLowerCase();
+    let match=-1;
+    for(const term of terms){const index=lower.indexOf(term);if(index>=0){match=index;break;}}
+    const start=match>max/2?Math.max(0,match-Math.floor(max/3)):0;
+    files.push({path:str(sample.path,180),kind:sample.kind,excerpt:clean.slice(start,start+max),truncated:start>0||clean.length>start+max});
   }));
   files.sort((a,b)=>samples.findIndex(s=>str(s.path,180)===a.path)-samples.findIndex(s=>str(s.path,180)===b.path));
   const runs=list(obj(runsRaw).workflow_runs);
@@ -90,6 +119,7 @@ export async function collectEngineeringEvidence(owner:string,repo:string,token:
   }));
   const alerts=list(alertsRaw);
   const limitations=["Read-only sample; code and tests are not executed; coverage and full security audit are not measured.","Only default-branch tree and bounded recent records; file excerpts may omit relevant implementation."];
+  if(question||requestedPaths!==undefined)limitations.push("Question-related file paths are ranked before general engineering samples; this is not a full-text search, and workflow job logs are not included.");
   if(!entries)limitations.push("File tree unavailable.");else if(obj(treeRaw).truncated===true)limitations.push("GitHub returned a truncated tree.");
   if(files.length<samples.length)limitations.push("Some selected file samples could not be read.");
   if(!files.length)limitations.push("No eligible source or documentation sample was read.");

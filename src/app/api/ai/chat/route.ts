@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAiConnection, runAi } from "@/lib/ai/connections";
-import { loadChatRepositoryContext } from "@/lib/ai/chat-repository-context";
-import { providerError } from "@/lib/ai/provider-client";
+import { collectEngineeringEvidence } from "@/lib/ai/repository-evidence";
+import { attachChatEvidence, buildChatMessages, CHAT_QUESTION_LIMIT, retrievalQuestion } from "@/lib/ai/chat-grounding";
+import { providerError, verifyProvider } from "@/lib/ai/provider-client";
 import { openSession, SESSION_COOKIE } from "@/lib/auth/github-session";
 import {
   clearWorkspaceAiChat,
@@ -11,8 +12,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-type ChatMessage = { role: "user" | "assistant"; content: string };
-const MODEL_CONTEXT_CHAR_BUDGET = 32_000;
 
 function isSameOriginRequest(request: NextRequest) {
   const origin = request.headers.get("origin");
@@ -31,32 +30,6 @@ function validRepository(ownerValue: string | null, repoValue: string | null) {
   const repo = (repoValue || "").trim();
   if (!/^[a-zA-Z0-9-]{1,39}$/.test(owner) || !/^[a-zA-Z0-9_.-]{1,100}$/.test(repo) || repo === "." || repo === "..") return null;
   return { owner, repo, fullName: `${owner}/${repo}` };
-}
-
-/** Keep the most recent conversation context that fits; all turns remain stored in Supabase. */
-function selectModelContext(history: ChatMessage[], latestMessage: string): ChatMessage[] {
-  const latest: ChatMessage = { role: "user", content: latestMessage };
-  const selected: ChatMessage[] = [latest];
-  let usedChars = latestMessage.length;
-
-  for (let index = history.length - 1; index >= 0; index -= 1) {
-    const message = history[index];
-    const available = MODEL_CONTEXT_CHAR_BUDGET - usedChars;
-    if (available <= 0) break;
-    if (message.content.length <= available) {
-      selected.unshift(message);
-      usedChars += message.content.length;
-      continue;
-    }
-    if (available >= 256) {
-      selected.unshift({
-        role: message.role,
-        content: `[Earlier context shortened]\n${message.content.slice(-available)}`,
-      });
-    }
-    break;
-  }
-  return selected;
 }
 
 export async function GET(request: NextRequest) {
@@ -96,32 +69,29 @@ export async function POST(request: NextRequest) {
   const connection = await requireAiConnection(request);
   if (connection instanceof NextResponse) return connection;
 
-  let body: { owner?: string; repo?: string; message?: string };
+  let body: { owner?: string; repo?: string; message?: string; allowSourceAnalysis?: boolean };
   try { body = await request.json() as typeof body; } catch { return NextResponse.json({ error: "Invalid chat request." }, { status: 400 }); }
-  const owner = (body.owner || "").trim();
-  const repoName = (body.repo || "").trim();
-  const userMessage = typeof body.message === "string" ? body.message.trim() : "";
+  const owner = typeof body?.owner==="string"?body.owner.trim():"";
+  const repoName = typeof body?.repo==="string"?body.repo.trim():"";
+  const userMessage = typeof body?.message === "string" ? body.message.trim() : "";
   if (!/^[a-zA-Z0-9-]{1,39}$/.test(owner) || !/^[a-zA-Z0-9_.-]{1,100}$/.test(repoName) || repoName === "." || repoName === "..") {
     return NextResponse.json({ error: "Select a valid repository before starting AI Talk." }, { status: 400 });
   }
   if (!userMessage) return NextResponse.json({ error: "Enter a non-empty message before sending." }, { status: 400 });
 
+  if(userMessage.length>CHAT_QUESTION_LIMIT)return NextResponse.json({error:"Keep each question under "+CHAT_QUESTION_LIMIT+" characters."},{status:400});
+  if(body.allowSourceAnalysis!==true)return NextResponse.json({error:"Confirm repository evidence sharing in AI Talk before using the cloud provider."},{status:400});
+
   try {
-    const { repository, context } = await loadChatRepositoryContext(owner, repoName, session.accessToken);
-    const history = await loadWorkspaceAiChatMessages(session.login, repository.full_name).catch(() => []);
-    const messages = selectModelContext(history, userMessage);
-    const prompt = [
-      "You are RepoPilot AI, a helpful software engineering assistant focused on the selected GitHub repository.",
-      "Answer the user's question directly and conversationally. Use the repository context below. Give concrete, actionable explanations and examples when useful.",
-      "Be honest about evidence: the context contains repository metadata, a limited set of issues, pull requests, recent workflow runs, and README text. Null sections are unavailable, not evidence of zero issues, pull requests or workflow runs. You have NOT inspected source files unless their contents are explicitly included. Never invent code, test results, secrets, security findings, or repository facts.",
-      "If asked about implementation details not present in context, say what is missing and suggest which file or code snippet the user can provide. Use Markdown for readable answers. Link to supplied GitHub URLs when relevant.",
-      "Repository context:\n" + JSON.stringify(context),
-    ].join("\n\n");
-    const result = await runAi(connection, [{ role: "system", content: prompt }, ...messages]);
-    const reply = result.text;
-    const aiUsage = await recordWorkspaceAiChatTurn(session.login, repository.full_name, userMessage, reply).catch(() => undefined);
-    console.info("[ai-usage] Recorded successful AI chat and persisted transcript", JSON.stringify({ kind: "chats" }));
-    return NextResponse.json({ reply, model: result.model, repository: repository.full_name, generatedAt: new Date().toISOString(), aiUsage }, { headers: { "Cache-Control": "no-store" } });
+    if(connection.provider==="openrouter")await verifyProvider(connection.provider,connection.apiKey);
+    const fullName=owner+"/"+repoName;
+    const history=await loadWorkspaceAiChatMessages(session.login,fullName);
+    const evidence=await collectEngineeringEvidence(owner,repoName,session.accessToken,"detail",fetch,retrievalQuestion(history,userMessage));
+    const messages=buildChatMessages(evidence,history,userMessage);
+    const result=await runAi(connection,messages,{maxTokens:3500});
+    const reply=attachChatEvidence(result.text,evidence);
+    const aiUsage=await recordWorkspaceAiChatTurn(session.login,evidence.repository.name,userMessage,reply).catch(()=>undefined);
+    return NextResponse.json({reply,model:result.model,repository:evidence.repository.name,generatedAt:new Date().toISOString(),aiUsage},{headers:{"Cache-Control":"private, no-store"}});
   } catch (error) {
     const failure = providerError(error);
     console.warn("[ai-chat] Request failed", JSON.stringify({status: failure.status}));

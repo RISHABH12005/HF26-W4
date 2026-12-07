@@ -1,4 +1,5 @@
 import type { Repository } from "../../types/github/repository.ts";
+import { rankChatPaths } from "./chat-grounding.ts";
 import { organizationPrompt, validateEngineeringSuggestions, type EngineeringEvidence, type EngineeringInput, type EngineeringSuggestion } from "./engineering-analysis.ts";
 import { isModel } from "./provider-types.ts";
 
@@ -118,9 +119,21 @@ export function validateSuggestions(text: string, repos: Pick<Repository, "id">[
   }
   return projects;
 }
-export async function loadDeviceEngineeringEvidence(repo:Repository,depth:"portfolio"|"detail"):Promise<EngineeringEvidence|null> {
+export async function loadDeviceEngineeringEvidence(repo:Repository,depth:"portfolio"|"detail",question?:string,fetcher:typeof fetch=fetch):Promise<EngineeringEvidence|null> {
   const [owner,name]=repo.fullName.split("/");
-  const response=await fetch("/api/repositories/engineering-evidence",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({owner,repo:name,depth}),cache:"no-store"});
+  const request=(input:object)=>fetcher("/api/repositories/engineering-evidence",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({owner,repo:name,...input}),cache:"no-store"});
+  let paths:string[]|undefined;
+  if(question){
+    // The prompt and conversation stay on the device. The server receives selected
+    // file paths only, never the question or the derived search terms.
+    const indexResponse=await request({depth:"paths"});
+    const index=await indexResponse.json().catch(()=>null);
+    if(indexResponse.status===404)return null;
+    if(!indexResponse.ok)throw new Error(index?.error||"Could not load repository file paths.");
+    if(index?.id!==repo.id||!Array.isArray(index.paths)||!index.paths.every((p:unknown)=>typeof p==="string"))throw new Error("Repository file index is invalid. Sync GitHub and retry.");
+    paths=rankChatPaths(index.paths,question);
+  }
+  const response=await request({depth,...(paths?{paths}:{})});
   const body=await response.json().catch(()=>null);
   if(response.status===404)return null;
   if(!response.ok)throw new Error(body?.error||"Could not collect GitHub repository evidence.");

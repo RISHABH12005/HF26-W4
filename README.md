@@ -115,13 +115,19 @@ Keep Ollama bound to loopback (127.0.0.1); do not expose it publicly.
 Allow the browser's local-network permission if requested, type the downloaded
 model name in Settings, and select **Test and use local model**.
 
-Local inference uses sampled GitHub evidence for AI Summary and AI organized, and repository metadata for AI Talk; it
+Local inference uses sampled GitHub evidence for AI Summary, AI organized and AI Talk; it
 does not send prompts to RepoPilot's server. Local settings, workspace results,
 statuses and chat history are stored in the current browser, scoped to the
 signed-in GitHub account, and are separate from API-mode cloud data. Clearing
 browser site data removes local results. GitHub login and repository sync
 still require internet access. API mode uses the typed supported provider name,
 an encrypted server-side key and a verified active model as before.
+
+### Evidence-grounded AI Talk
+
+Each question retrieves fresh engineering evidence for the selected repository, including a default-branch tree, up to eight file excerpts, recent project activity, CI/CD, releases, deployments and accessible Dependabot alerts. File paths are ranked by the current question; a short follow-up can use the preceding user question to select relevant files. Cloud excerpts may focus on matching symbols or terms. Local mode ranks paths in the browser and sends only selected paths (not chat questions or history) to the GitHub evidence endpoint. Both API and local modes use the same grounding instructions and bounded recent conversation history. Prior model claims are not considered evidence.
+
+The answer includes an expandable, application-generated list of actually sampled files, coverage and limitations. AI Talk is read-only: it does not run tests, inspect workflow job logs, execute code, edit repositories, or guarantee an exhaustive audit. API mode asks for confirmation before sending sampled repository evidence and conversation context to the configured provider. Legacy unscoped chat history is not copied to unrelated repositories.
 
 ### CI/CD and dependency security
 

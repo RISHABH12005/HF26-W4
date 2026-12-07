@@ -47,4 +47,6 @@ await request(evidenceRoute,"POST",403);
 await request(evidenceRoute,"POST",401,{headers:{Origin:origin}});
 await request(evidenceRoute,"POST",403,{headers:{...headers,Origin:"https://evil.example"}});
 await request(evidenceRoute,"POST",400,{headers,body:{owner:"../invalid",repo:"example",depth:"detail"}});
+await request(evidenceRoute,"POST",400,{headers,body:{owner:"owner",repo:"repo",depth:"detail",paths:["a","b","c","d","e"]}});
+await request(evidenceRoute,"POST",403,{headers:{...headers,Origin:"https://evil.example"},body:{owner:"owner",repo:"repo",depth:"paths"}});
 console.log("Credential route smoke tests passed: authentication, origin validation, malformed input and fail-closed AI.");
