@@ -47,7 +47,7 @@ async function classifyBatch(connection: AiConnection, batch: InputRepository[])
   ].join("\n");
   const result = await runAi(connection, [{ role: "user", content: prompt }], { maxTokens: 4096, json: true });
   const parsed = parseModelJson(result.text);
-  const projects = parsed.projects;
+  const projects = parsed?.projects;
   if (!Array.isArray(projects) || projects.length !== batch.length) {
     throw new ProviderError(502, `The selected model returned ${Array.isArray(projects) ? projects.length : 0} classifications for a batch of ${batch.length}. Please retry.`);
   }
@@ -101,6 +101,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ projects, model: connection.model, generatedAt: new Date().toISOString(), aiUsage }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     const failure = providerError(error);
+    console.warn("[ai-organize] Request failed", JSON.stringify({status: failure.status}));
     return NextResponse.json({ error: failure.message }, { status: failure.status });
   }
 }

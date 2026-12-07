@@ -28,3 +28,19 @@ test("local and provider timeouts are not misreported as connection failures", a
   await assert.rejects(deviceComplete("llama3.2",[{role:"user",content:"Hi"}],false,timeout), /took too long/);
   await assert.rejects(complete({githubId:1,provider:"ollama",model:"test-model",apiKey:"test-key"},[{role:"user",content:"Hi"}],{},timeout), /took too long/);
 });
+test("summary uses accessible metadata when optional open issues or workflows are unavailable", async () => {
+  const { loadSummaryRepositoryContext } = await import("../src/lib/ai/chat-repository-context.ts");
+  const requested = [];
+  const summary = await loadSummaryRepositoryContext("example", "project", "token", async (url) => {
+    requested.push(url);
+    if (url === "https://api.github.com/repos/example/project") return Response.json({full_name:"example/project"});
+    if (url.includes("/pulls?")) return Response.json([]);
+    return new Response(null,{status:403});
+  });
+  assert.equal(summary.repository.name,"example/project");
+  assert.equal(summary.openIssues,null);
+  assert.deepEqual(summary.openPullRequests,[]);
+  assert.equal(summary.recentWorkflowRuns,null);
+  assert.ok(requested.some(url=>url.includes("issues?state=open")));
+  assert.ok(!requested.some(url=>url.endsWith("/readme")));
+});

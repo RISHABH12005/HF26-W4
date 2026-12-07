@@ -19,15 +19,18 @@ async function githubGet<T>(url: string, token: string, fetcher: typeof fetch): 
   return await response.json() as T;
 }
 
-/** Repository access is required; optional evidence can be missing without blocking chat. */
-export async function loadChatRepositoryContext(owner: string, repoName: string, token: string, fetcher: typeof fetch = fetch) {
+/** Repository access is required; optional evidence can be missing without blocking AI. */
+async function loadRepositoryContext(owner: string, repoName: string, token: string, fetcher: typeof fetch, mode: "chat" | "summary") {
+    const state = mode === "summary" ? "open" : "all";
+    const itemLimit = mode === "summary" ? 20 : 15;
+    const runLimit = mode === "summary" ? 10 : 8;
     const root = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`;
     const [repository, issues, pulls, runs, readme] = await Promise.all([
       githubGet<GitHubRepo>(root, token, fetcher),
-      githubGet<Issue[]>(`${root}/issues?state=all&per_page=15`, token, fetcher).catch(() => null),
-      githubGet<Pull[]>(`${root}/pulls?state=all&per_page=15`, token, fetcher).catch(() => null),
-      githubGet<{ workflow_runs: Run[] }>(`${root}/actions/runs?per_page=8`, token, fetcher).catch(() => null),
-      githubGet<{ content?: string; encoding?: string }>(`${root}/readme`, token, fetcher).catch(() => null),
+      githubGet<Issue[]>(`${root}/issues?state=${state}&per_page=${itemLimit}`, token, fetcher).catch(() => null),
+      githubGet<Pull[]>(`${root}/pulls?state=${state}&per_page=${itemLimit}`, token, fetcher).catch(() => null),
+      githubGet<{ workflow_runs: Run[] }>(`${root}/actions/runs?per_page=${runLimit}`, token, fetcher).catch(() => null),
+      mode === "chat" ? githubGet<{ content?: string; encoding?: string }>(`${root}/readme`, token, fetcher).catch(() => null) : Promise.resolve(null),
     ]);
     let readmeText = "";
     if (readme?.content && readme.encoding === "base64") {
@@ -47,4 +50,12 @@ export async function loadChatRepositoryContext(owner: string, repoName: string,
       readme: readmeText || null,
     };
     return { repository, context };
+}
+
+export function loadChatRepositoryContext(owner: string, repoName: string, token: string, fetcher: typeof fetch = fetch) {
+  return loadRepositoryContext(owner, repoName, token, fetcher, "chat");
+}
+export async function loadSummaryRepositoryContext(owner: string, repoName: string, token: string, fetcher: typeof fetch = fetch) {
+  const { context } = await loadRepositoryContext(owner, repoName, token, fetcher, "summary");
+  return { repository: context.repository, openIssues: context.issues, openPullRequests: context.pullRequests, recentWorkflowRuns: context.recentWorkflowRuns };
 }

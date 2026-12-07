@@ -600,6 +600,7 @@ export default function RepoPilotDashboard() {
         });
         const result = await response.json().catch(()=>({})) as AiOrganization & { error?: string; aiUsage?: typeof aiUsage };
         if (!response.ok) throw new Error(result.error || "AI organization failed (HTTP "+response.status+").");
+        if (!Array.isArray(result.projects) || result.projects.length !== repositories.slice(start,start+100).length) throw new Error("AI returned incomplete repository suggestions. Please retry.");
         projects.push(...result.projects); model=result.model;
         if (result.aiUsage) setAiUsage(result.aiUsage);
       }
@@ -637,8 +638,9 @@ export default function RepoPilotDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ owner, repo: name }),
       });
-      const result = await response.json() as AiRepositorySummary & { error?: string; aiUsage?: typeof aiUsage };
-      if (!response.ok) throw new Error(result.error || "AI summary failed.");
+      const result = await response.json().catch(()=>({})) as AiRepositorySummary & { error?: string; aiUsage?: typeof aiUsage };
+      if (!response.ok) throw new Error(result.error || `AI summary failed (HTTP ${response.status}). Please retry.`);
+      if (!result.summary?.trim()) throw new Error("The AI model returned no summary. Please retry.");
       const { aiUsage: usage, ...summary } = result;
       setAiSummaries((items) => ({ ...items, [repository.id]: summary }));
       if (usage) setAiUsage(usage);
