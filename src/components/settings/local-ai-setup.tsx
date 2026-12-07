@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronDown, Copy, Download, Laptop, LoaderCircle, Monitor, RefreshCw, ShieldCheck, Terminal, Wifi, WifiOff } from "lucide-react";
 import { discoverLocalModels, deviceComplete, isLocalModel, type DeviceSettings, type LocalModel } from "@/lib/ai/device-ai";
 
@@ -10,16 +10,33 @@ const primary = "inline-flex items-center justify-center gap-2 rounded-md border
 const field = "w-full rounded-md border border-[#30363d] bg-[#161b22] px-3 py-2.5 text-sm text-[#f0f6fc] focus:outline-none focus:ring-2 focus:ring-[#58a6ff]";
 const origin = "https://repopilot-9tal.onrender.com";
 const download = "ollama pull llama3.2";
+const unixCommand = [`OLLAMA_ORIGINS="${origin}"`, "OLLAMA_NO_CLOUD=1", "OLLAMA_HOST=127.0.0.1:11434", "ollama serve"].join(" \\\n  ");
 const commands: Record<OS,string> = {
   windows: '$env:OLLAMA_ORIGINS = "'+origin+'"\n$env:OLLAMA_NO_CLOUD = "1"\n$env:OLLAMA_HOST = "127.0.0.1:11434"\nollama serve',
-  mac: 'OLLAMA_ORIGINS="'+origin+'" OLLAMA_NO_CLOUD=1 OLLAMA_HOST=127.0.0.1:11434 ollama serve',
-  linux: 'OLLAMA_ORIGINS="'+origin+'" OLLAMA_NO_CLOUD=1 OLLAMA_HOST=127.0.0.1:11434 ollama serve',
+  mac: unixCommand,
+  linux: unixCommand,
 };
 function Command({value}: {value:string}) {
   const [result,setResult] = useState("");
-  return <div className="rounded-lg border border-[#30363d] bg-[#010409]">
+  const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const element = input.current;
+    if (!element) return;
+    let width = -1;
+    const fit = () => {
+      if (width === element.clientWidth) return;
+      width = element.clientWidth;
+      element.style.height = "auto";
+      element.style.height = `${element.scrollHeight + 1}px`;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [value]);
+  return <div className="min-w-0 rounded-lg border border-[#30363d] bg-[#010409]">
     <div className="flex items-center justify-between border-b border-[#30363d] px-3 py-1.5"><span className="flex items-center gap-1.5 text-xs text-[#8b949e]"><Terminal size={14}/> Command</span><button type="button" className="inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs text-[#79c0ff] hover:bg-[#21262d]" onClick={async()=>{try {await navigator.clipboard.writeText(value);setResult("Copied!");}catch{setResult("Select the command and copy it manually.");}}}><Copy size={13}/>{result==="Copied!"?"Copied!":"Copy"}</button></div>
-    <textarea readOnly rows={value.split("\n").length} value={value} aria-label="Command to copy" spellCheck={false} onFocus={e=>e.target.select()} className="block w-full resize-none border-0 bg-transparent p-3 font-mono text-xs leading-5 text-[#79c0ff] outline-none" />
+    <textarea ref={input} readOnly rows={1} value={value} aria-label="Command to copy" spellCheck={false} onFocus={e=>e.target.select()} className="block w-full min-w-0 resize-none overflow-hidden rounded-b-lg border-0 bg-transparent p-3 font-mono text-xs leading-5 text-[#79c0ff] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#58a6ff]" />
     {result&&<p role="status" className="px-3 pb-2 text-xs text-[#8b949e]">{result}</p>}
   </div>;
 }
