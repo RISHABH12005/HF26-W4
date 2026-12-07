@@ -1,0 +1,32 @@
+name: Record verified Render production deployment
+on:
+  push:
+    branches: [deployment-record]
+    paths: ['.github/workflows/record-render-production.yml']
+permissions:
+  deployments: write
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPLOYED_SHA: c71806845365b04ec56f4f3b9a523b5327f84b7c
+      LIVE_URL: https://repopilot-9tal.onrender.com
+      RENDER_DEPLOY_URL: https://dashboard.render.com/web/srv-dbga9g142hec73e2cpgg/deploys/dep-dcbi81jm8hqs73d5j2fg
+    steps:
+      - name: Register the verified Render deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          deployment_id=$(gh api --method GET "$api" -f sha="$DEPLOYED_SHA" --jq '[.[] | select((.environment | ascii_downcase) == "production")][0].id // empty')
+          if [[ -z "$deployment_id" ]]; then
+            deployment_id=$(jq -n --arg sha "$DEPLOYED_SHA" '{
+              ref: $sha, environment: "Production", production_environment: true,
+              auto_merge: false, required_contexts: [], description: "Verified Render production deployment"
+            }' | gh api --method POST "$api" --input - --jq .id)
+          fi
+          jq -n --arg url "$LIVE_URL" --arg log "$RENDER_DEPLOY_URL" '{
+            state: "success", environment_url: $url, log_url: $log, auto_inactive: false
+          }' | gh api --method POST "$api/$deployment_id/statuses" --input - --jq '{state, environment, environment_url}'
