@@ -1,4 +1,5 @@
 import type { Repository } from "../../types/github/repository.ts";
+import { organizationPrompt, validateEngineeringSuggestions, type EngineeringEvidence, type EngineeringInput, type EngineeringSuggestion } from "./engineering-analysis.ts";
 import { isModel } from "./provider-types.ts";
 
 export type AiMode = "api" | "local";
@@ -117,13 +118,29 @@ export function validateSuggestions(text: string, repos: Pick<Repository, "id">[
   }
   return projects;
 }
-export async function deviceOrganize(model: string, repos: Repository[]) {
-  const projects: DeviceSuggestion[] = [];
-  for (let i=0; i<repos.length; i+=8) {
-    const batch = repos.slice(i,i+8);
-    const text = await deviceComplete(model, [{role:"user",content:
-      'Classify each repository using only its supplied metadata. Return JSON {"projects":[{"id":123,"status":"Not assessed","priority":3,"reason":"short evidence"}]}. Allowed statuses: '+statuses.join(", ")+'. Priority integer 1-5. Include every ID once. Archived repos are On hold; inactivity does not prove completion.\n'+JSON.stringify(batch.map(repositoryContext))}], true);
-    projects.push(...validateSuggestions(text,batch));
+export async function loadDeviceEngineeringEvidence(repo:Repository,depth:"portfolio"|"detail"):Promise<EngineeringEvidence|null> {
+  const [owner,name]=repo.fullName.split("/");
+  const response=await fetch("/api/repositories/engineering-evidence",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({owner,repo:name,depth}),cache:"no-store"});
+  const body=await response.json().catch(()=>null);
+  if(response.status===404)return null;
+  if(!response.ok)throw new Error(body?.error||"Could not collect GitHub repository evidence.");
+  if(body?.evidence?.repository?.id!==repo.id)throw new Error("Repository identity changed. Sync GitHub and retry.");
+  return body.evidence;
+}
+export async function deviceOrganize(model:string,repos:Repository[],onProgress?:(done:number)=>void) {
+  if(!isLocalModel(model))throw new Error("Choose and test a downloaded model in Settings.");
+  const projects:EngineeringSuggestion[]=[];
+  for(let i=0;i<repos.length;i+=2){
+    const batch=repos.slice(i,i+2);
+    const inputs:EngineeringInput[]=await Promise.all(batch.map(async r=>({id:r.id,manualStatus:r.status,evidence:await loadDeviceEngineeringEvidence(r,"portfolio")})));
+    const accessible=inputs.filter(i=>i.evidence);
+    if(accessible.length){
+      const text=await deviceComplete(model,[{role:"user",content:organizationPrompt(accessible)}],true,fetch,{num_ctx:8192,num_predict:2048});
+      projects.push(...validateEngineeringSuggestions(text,accessible));
+    }
+    const missing=inputs.filter(i=>!i.evidence);
+    if(missing.length)projects.push(...validateEngineeringSuggestions(JSON.stringify({projects:missing.map(i=>({id:i.id,status:"Not assessed",priority:4,reason:"Unavailable evidence"}))}),missing));
+    onProgress?.(Math.min(i+2,repos.length));
   }
   return projects;
 }

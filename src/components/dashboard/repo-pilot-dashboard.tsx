@@ -8,14 +8,15 @@ import {
   GitBranch, Github, LayoutDashboard, ListTodo, LoaderCircle, LogOut, Menu, Plus, RefreshCw,
   Search, Send, Settings2, ShieldAlert, Sparkles, Star, Trash2, X,
 } from "lucide-react";
-import { deviceComplete, deviceOrganize, repositoryContext, readDevice, readDeviceSettings, writeDevice, deviceKey, type DeviceSettings } from "@/lib/ai/device-ai";
+import { deviceComplete, deviceOrganize, loadDeviceEngineeringEvidence, repositoryContext, readDevice, readDeviceSettings, writeDevice, deviceKey, type DeviceSettings } from "@/lib/ai/device-ai";
+import { ANALYSIS_VERSION, PORTFOLIO_BATCH_SIZE, evidenceCoverage, summaryPrompt } from "@/lib/ai/engineering-analysis";
 import { PROVIDERS, type ConnectionStatus } from "@/lib/ai/provider-types";
 import OllamaKeySettings from "@/components/settings/ollama-key-settings";
 import type { ProjectStatus, Repository, RepositoryImportResponse } from "@/types/github/repository";
 
-type AiRepositorySummary = { summary: string; model: string; generatedAt: string; source: string; error?: string };
-type AiProjectSuggestion = { id: number; status: ProjectStatus; priority: number; reason: string };
-type AiOrganization = { projects: AiProjectSuggestion[]; model: string; generatedAt: string };
+type AiRepositorySummary = { summary: string; model: string; generatedAt: string; source: string; analysisVersion?: string; limitations?: string[]; error?: string };
+type AiProjectSuggestion = { id: number; status: ProjectStatus; priority: number; reason: string; confidence?: string; coverage?: string };
+type AiOrganization = { projects: AiProjectSuggestion[]; model: string; generatedAt: string; analysisVersion?: string };
 type RepositoryAssessment = { status: ProjectStatus; confidence: string; assessedAt: string; evidence: Array<{ kind: string; detail: string; url?: string; observedAt?: string }>; limitations?: string[]; error?: string };
 const STATUS_OPTIONS: ProjectStatus[] = ["Not assessed", "Needs review", "In progress", "Needs attention", "Completed", "On hold"];
 const STATUS_STYLES: Record<ProjectStatus, string> = {
@@ -260,6 +261,7 @@ export default function RepoPilotDashboard() {
   const [organizationMode, setOrganizationMode] = useState<"manual" | "ai">("manual");
   const [aiOrganization, setAiOrganization] = useState<AiOrganization | null>(null);
   const [organizing, setOrganizing] = useState(false);
+  const [organizationProgress, setOrganizationProgress] = useState({done:0,total:0});
   const [organizationError, setOrganizationError] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(76);
@@ -582,29 +584,33 @@ export default function RepoPilotDashboard() {
   }, []);
 
   const organizeAllRepositories = async () => {
-    if (!repositories.length) return;
+    if (!repositories.length || organizing) return;
+    if (device.mode === "api" && !window.confirm("Analyze all "+repositories.length+" repositories? API mode sends sampled code, documentation and project activity (including private repositories) to your selected AI provider. Obvious credentials are redacted, but this is not a full secret scan. Local mode keeps inference on your device.")) return;
+    setOrganizationProgress({done:0,total:repositories.length});
     setOrganizing(true);
     setOrganizationError("");
     try {
       if (device.mode === "local") {
-        const projects=await deviceOrganize(device.model,repositories);
-        setAiOrganization({projects,model:device.model,generatedAt:new Date().toISOString()});setOrganizationMode("ai");setAiUsage(u=>({...u,total:u.total+1,organization:u.organization+1}));return;
+        const projects=await deviceOrganize(device.model,repositories,done=>setOrganizationProgress({done,total:repositories.length}));
+        setAiOrganization({projects,model:device.model,generatedAt:new Date().toISOString(),analysisVersion:ANALYSIS_VERSION});setOrganizationMode("ai");setAiUsage(u=>({...u,total:u.total+1,organization:u.organization+1}));return;
       }
       const projects: AiProjectSuggestion[] = [];
       let model = "";
       // Keep requests within the server repository count limit.
-      for (let start=0; start<repositories.length; start+=100) {
+      for (let start=0; start<repositories.length; start+=PORTFOLIO_BATCH_SIZE) {
         const response = await fetch("/api/ai/organize-repositories", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ repositories: repositories.slice(start,start+100) }),
+          body: JSON.stringify({ repositories: repositories.slice(start,start+PORTFOLIO_BATCH_SIZE).map(({id,fullName,status})=>({id,fullName,status})), allowSourceAnalysis:true, finalBatch:start+PORTFOLIO_BATCH_SIZE>=repositories.length }),
         });
         const result = await response.json().catch(()=>({})) as AiOrganization & { error?: string; aiUsage?: typeof aiUsage };
         if (!response.ok) throw new Error(result.error || "AI organization failed (HTTP "+response.status+").");
-        if (!Array.isArray(result.projects) || result.projects.length !== repositories.slice(start,start+100).length) throw new Error("AI returned incomplete repository suggestions. Please retry.");
+        if (!Array.isArray(result.projects) || result.projects.length !== repositories.slice(start,start+PORTFOLIO_BATCH_SIZE).length) throw new Error("AI returned incomplete repository suggestions. Please retry.");
+        if(result.analysisVersion!==ANALYSIS_VERSION)throw new Error("The engineering analysis service is not up to date. Refresh and retry.");
         projects.push(...result.projects); model=result.model;
+        setOrganizationProgress({done:projects.length,total:repositories.length});
         if (result.aiUsage) setAiUsage(result.aiUsage);
       }
-      setAiOrganization({projects,model,generatedAt:new Date().toISOString()});
+      setAiOrganization({projects,model,generatedAt:new Date().toISOString(),analysisVersion:ANALYSIS_VERSION});
       setOrganizationMode("ai");
     } catch (cause) {
       setOrganizationError(cause instanceof Error ? cause.message : "AI organization failed.");
@@ -626,17 +632,20 @@ export default function RepoPilotDashboard() {
   const summarizeRepository = async (repository: Repository) => {
     const [owner, name] = repository.fullName.split("/");
     if (!owner || !name) return;
+    if (device.mode === "api" && !window.confirm("Analyze "+repository.fullName+"? API mode sends limited code and documentation excerpts and GitHub activity to your selected AI provider. Obvious credentials are redacted, but this is not a full secret scan. Local mode keeps inference on your device.")) return;
     setSummarizingId(repository.id);
     setAiSummaries((items) => { const next = { ...items }; delete next[repository.id]; return next; });
     try {
       if (device.mode === "local") {
-        const summary=await deviceComplete(device.model,[{role:"user",content:"Summarize this GitHub repository metadata. Discuss overview, current signals, risks or unknowns, and next steps. Do not invent source code or claim to have read individual issues.\n"+JSON.stringify(repositoryContext(repository))}]);
-        setAiSummaries(items=>({...items,[repository.id]:{summary,model:device.model,generatedAt:new Date().toISOString(),source:"Local AI · GitHub repository metadata"}}));setAiUsage(u=>({...u,total:u.total+1,summaries:u.summaries+1}));return;
+        const evidence=await loadDeviceEngineeringEvidence(repository,"detail");
+        if(!evidence)throw new Error("Repository evidence is not accessible. Sync GitHub and retry.");
+        const summary=await deviceComplete(device.model,[{role:"user",content:summaryPrompt(evidence)}],false,fetch,{num_ctx:16384,num_predict:3500});
+        setAiSummaries(items=>({...items,[repository.id]:{summary,model:device.model,generatedAt:new Date().toISOString(),source:evidenceCoverage(evidence),limitations:evidence.limitations,analysisVersion:ANALYSIS_VERSION}}));setAiUsage(u=>({...u,total:u.total+1,summaries:u.summaries+1}));return;
       }
       const response = await fetch("/api/ai/repository-summary", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ owner, repo: name }),
+        body: JSON.stringify({ owner, repo: name, allowSourceAnalysis:true }),
       });
       const result = await response.json().catch(()=>({})) as AiRepositorySummary & { error?: string; aiUsage?: typeof aiUsage };
       if (!response.ok) throw new Error(result.error || `AI summary failed (HTTP ${response.status}). Please retry.`);
@@ -1069,7 +1078,7 @@ export default function RepoPilotDashboard() {
               <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-[#e6edf3]">Project organization</p>
-                  <p className="mt-1 text-xs leading-5 text-[#8b949e]">Choose how your repository list is organized.</p>
+                  <p className="mt-1 text-xs leading-5 text-[#8b949e]">Assess every repository using engineering evidence, or manage statuses yourself.</p>
                 </div>
                 <div role="group" aria-label="Repository organization mode" className="grid w-full grid-cols-2 gap-1 rounded-lg border border-[#30363d] bg-[#010409] p-1 sm:w-auto sm:min-w-[260px]">
                   <button type="button" aria-pressed={organizationMode === "manual"} onClick={() => setOrganizationMode("manual")} className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${organizationMode === "manual" ? "bg-[#30363d] text-white shadow-sm" : "text-[#8b949e] hover:bg-[#161b22] hover:text-[#e6edf3]"}`}>
@@ -1088,15 +1097,17 @@ export default function RepoPilotDashboard() {
                 </div> : <div className="flex flex-col gap-3">
                   {aiOrganization ? <>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex min-w-0 items-start gap-2.5"><span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#8957e5]/20 text-[#d2a8ff]"><Sparkles size={15}/></span><div className="min-w-0"><p className="text-xs font-medium text-[#e6d5ff]">AI recommendations are active</p><p className="mt-1 text-xs leading-5 text-[#8b949e]">Sorted by priority · {aiOrganization.model} · Generated {relativeDate(aiOrganization.generatedAt)}</p></div></div>
+                      <div className="flex min-w-0 items-start gap-2.5"><span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#8957e5]/20 text-[#d2a8ff]"><Sparkles size={15}/></span><div className="min-w-0"><p className="text-xs font-medium text-[#e6d5ff]">AI recommendations are active</p><p className="mt-1 text-xs leading-5 text-[#8b949e]">{aiOrganization.analysisVersion===ANALYSIS_VERSION?"Engineering assessment":"Previous metadata assessment — regenerate for deeper analysis"} · Sorted by priority · {aiOrganization.model} · Generated {relativeDate(aiOrganization.generatedAt)}</p></div></div>
                       <button type="button" onClick={() => void organizeAllRepositories()} disabled={organizing || repositories.length === 0} className="inline-flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-md border border-[#8957e5]/60 bg-[#8957e5]/10 px-3 text-xs font-medium text-[#d2a8ff] transition hover:bg-[#8957e5]/20 disabled:cursor-wait disabled:opacity-50">{organizing ? <LoaderCircle size={14} className="animate-spin"/> : <RefreshCw size={14}/>} {organizing ? "Refreshing recommendations…" : "Regenerate AI suggestions"}</button>
                     </div>
                     <div className="flex flex-col gap-2 rounded-lg border border-[#238636]/30 bg-[#0d1b12] p-3 sm:flex-row sm:items-center sm:justify-between">
                       <p className="text-xs leading-5 text-[#a8c7ad]">AI suggestions never change your manual statuses unless you apply them.</p>
                       <button type="button" onClick={applyAllAiSuggestions} disabled={!aiOrganization.projects.length} className="inline-flex min-h-9 shrink-0 items-center justify-center gap-2 rounded-md border border-[#238636]/50 bg-[#238636]/10 px-3 text-xs font-medium text-[#3fb950] transition hover:bg-[#238636]/20 disabled:cursor-not-allowed disabled:opacity-40"><Check size={14}/> Apply all suggestions</button>
                     </div>
-                  </> : <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-xs font-medium text-[#c9d1d9]">AI organization is not generated yet</p><p className="mt-1 text-xs text-[#8b949e]">Generate recommendations from your repository activity and workflow data.</p></div><button type="button" onClick={() => void organizeAllRepositories()} disabled={organizing || repositories.length === 0} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-[#8957e5]/60 bg-[#8957e5]/10 px-3 text-xs font-medium text-[#d2a8ff] hover:bg-[#8957e5]/20 disabled:opacity-50">{organizing ? <LoaderCircle size={14} className="animate-spin"/> : <Sparkles size={14}/>} {organizing ? "Organizing…" : "Generate AI suggestions"}</button></div>}
+                  </> : <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-xs font-medium text-[#c9d1d9]">AI organization is not generated yet</p><p className="mt-1 text-xs text-[#8b949e]">Generate evidence-based recommendations across all repositories.</p></div><button type="button" onClick={() => void organizeAllRepositories()} disabled={organizing || repositories.length === 0} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-[#8957e5]/60 bg-[#8957e5]/10 px-3 text-xs font-medium text-[#d2a8ff] hover:bg-[#8957e5]/20 disabled:opacity-50">{organizing ? <LoaderCircle size={14} className="animate-spin"/> : <Sparkles size={14}/>} {organizing ? "Organizing…" : "Generate AI suggestions"}</button></div>}
                 </div>}
+                <p className="mt-3 text-xs leading-5 text-[#8b949e]">AI checks sampled source, tests, documentation, CI/CD, security alerts when accessible, activity and releases. Read-only, not an exhaustive audit. {device.mode==="local"?"Inference runs on your device.":"API mode sends sampled evidence to your selected provider after confirmation."}</p>
+                {organizing && <div role="status" className="mt-3 rounded-lg border border-[#8957e5]/40 bg-[#8957e5]/10 p-3"><p className="text-sm font-medium text-[#d2a8ff]">Assessing repositories · {organizationProgress.done} of {organizationProgress.total}</p><progress aria-label="Repository assessment progress" value={organizationProgress.done} max={organizationProgress.total||1} className="mt-2 h-2 w-full accent-[#8957e5]"/><p className="mt-2 text-xs text-[#8b949e]">Collecting evidence and classifying in small batches. Large portfolios may take several minutes. Keep this page open.</p></div>}
                 {organizationError && <div className="mt-3 rounded-lg border border-[#da3633]/40 bg-[#da3633]/10 p-3">
                   <div role="alert" className="flex items-start gap-2"><AlertCircle size={17} className="mt-0.5 shrink-0 text-[#ff7b72]"/><div className="min-w-0"><p className="text-sm font-semibold text-[#ff7b72]">AI organization could not finish</p><p className="mt-1 break-words text-sm leading-5 text-[#ff7b72]">{organizationError}</p><p className="mt-2 text-xs text-[#8b949e]">Your saved manual statuses and any previous recommendations are unchanged.</p></div></div>
                   <div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={()=>navigateTo("Settings")} className="inline-flex items-center gap-1.5 rounded-md border border-[#30363d] px-3 py-2 text-xs text-[#79c0ff] hover:bg-[#21262d]"><Settings2 size={14}/> AI Settings</button><button type="button" disabled={organizing} onClick={()=>void organizeAllRepositories()} className="inline-flex items-center gap-1.5 rounded-md border border-[#30363d] px-3 py-2 text-xs text-[#c9d1d9] hover:bg-[#21262d] disabled:opacity-50"><RefreshCw size={14}/> Retry organization</button></div>
@@ -1126,15 +1137,16 @@ export default function RepoPilotDashboard() {
                         </div>
                       </div>
                     </div>
+                    {organizationMode==="ai" && (()=>{const suggestion=aiOrganization?.projects.find(item=>item.id===repository.id);return suggestion?<div className="rounded-lg border border-[#8957e5]/30 bg-[#8957e5]/5 p-3 text-xs leading-5"><p className="font-medium text-[#d2a8ff]">AI recommendation {suggestion.confidence? "· "+suggestion.confidence+" confidence":""}</p><p className="mt-1 text-[#c9d1d9]">{suggestion.reason}</p>{suggestion.coverage&&<p className="mt-1 text-[#8b949e]">{suggestion.coverage}</p>}</div>:null;})()}
                     <div className="flex w-full flex-wrap items-center gap-2 border-t border-[#30363d] pt-3 sm:justify-end">
-                      <button type="button" title="Generate an AI summary for this repository" aria-busy={summarizingId === repository.id} onClick={() => void summarizeRepository(repository)} disabled={summarizingId !== null} className="group inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#8957e5]/50 bg-[#8957e5]/10 px-3 text-xs font-medium text-[#d2a8ff] shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#a371f7] hover:bg-[#8957e5]/20 hover:shadow-[0_4px_16px_rgba(137,87,229,.16)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c4a1ff] active:translate-y-0 active:scale-[.97] disabled:cursor-wait disabled:opacity-50">{summarizingId === repository.id ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} className="transition-transform group-hover:rotate-12" />}{summarizingId === repository.id ? "Generating…" : "AI summary"}</button>
+                      <button type="button" title="Generate a detailed engineering report from sampled repository evidence" aria-busy={summarizingId === repository.id} onClick={() => void summarizeRepository(repository)} disabled={summarizingId !== null} className="group inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#8957e5]/50 bg-[#8957e5]/10 px-3 text-xs font-medium text-[#d2a8ff] shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#a371f7] hover:bg-[#8957e5]/20 hover:shadow-[0_4px_16px_rgba(137,87,229,.16)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c4a1ff] active:translate-y-0 active:scale-[.97] disabled:cursor-wait disabled:opacity-50">{summarizingId === repository.id ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} className="transition-transform group-hover:rotate-12" />}{summarizingId === repository.id ? "Generating…" : "AI summary"}</button>
                       <button type="button" title="Check repository activity and project health signals" aria-busy={assessingId === repository.id} onClick={() => void assessRepository(repository)} disabled={assessingId !== null} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#30363d] bg-[#161b22] px-3 text-xs font-medium text-[#c9d1d9] shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#8b949e] hover:bg-[#21262d] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] active:translate-y-0 active:scale-[.97] disabled:cursor-wait disabled:opacity-50">{assessingId === repository.id ? <LoaderCircle size={13} className="animate-spin" /> : <ShieldAlert size={13} />}{assessingId === repository.id ? "Assessing…" : "Assess"}</button>
                       {organizationMode === "manual" ? <>
                         <StatusSelector status={repository.status} repositoryName={repository.fullName} onChange={(status) => updateStatus(repository.id, status)} />
                       </> : (() => { const suggestion = aiOrganization?.projects.find((item) => item.id === repository.id); return suggestion ? <button type="button" onClick={() => updateStatus(repository.id, suggestion.status)} title={`Apply AI suggestion: ${suggestion.status}`} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#238636]/50 bg-[#238636]/10 px-3 text-xs font-medium text-[#3fb950] transition hover:bg-[#238636]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3fb950]"><Check size={13}/> Apply suggestion</button> : <span className="text-xs text-[#8b949e]">No AI suggestion</span>; })()}
                       <a href={repository.url} target="_blank" rel="noreferrer" aria-label={`Open ${repository.name} on GitHub`} title="Open repository on GitHub" className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-transparent text-[#8b949e] transition-all hover:-translate-y-0.5 hover:border-[#30363d] hover:bg-[#21262d] hover:text-[#e6edf3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] active:scale-[.95]"><ExternalLink size={15} /></a>
                     </div>
-                    {aiSummaries[repository.id] && <div className="mt-4 w-full rounded-lg border border-[#8957e5]/40 bg-[#161326] p-4 sm:p-5"><div className="flex items-center justify-between gap-2"><p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#d2a8ff]"><Sparkles size={13} /> AI analysis</p><span className="text-xs text-[#8b949e]">{aiSummaries[repository.id].model}</span></div>{aiSummaries[repository.id].error ? <p className="mt-2 text-sm text-[#ff7b72]">{aiSummaries[repository.id].error}</p> : <><div className="mt-2"><MarkdownContent content={aiSummaries[repository.id].summary} /></div><p className="mt-3 text-xs text-[#8b949e]">Generated {relativeDate(aiSummaries[repository.id].generatedAt)} · Based on GitHub metadata, open issues, pull requests and recent workflow runs. No source files were analyzed.</p></>}</div>}{assessments[repository.id] && <div className="mt-3 w-full rounded-lg border border-[#30363d] bg-[#010409] p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold text-[#c9d1d9]">Evidence-based assessment · {assessments[repository.id].confidence} confidence</p><p className="text-xs text-[#8b949e]">Checked {relativeDate(assessments[repository.id].assessedAt)}</p></div>{assessments[repository.id].error ? <p className="mt-2 text-sm text-[#ff7b72]">{assessments[repository.id].error}</p> : <><p className="mt-2 text-sm">Suggested status: <span className="font-semibold">{assessments[repository.id].status}</span></p>{assessments[repository.id].evidence.length > 0 ? <ul className="mt-2 space-y-1.5">{assessments[repository.id].evidence.map((item, index) => <li key={index} className="text-xs leading-5 text-[#8b949e]">• {item.url ? <a className="text-[#58a6ff] hover:underline" href={item.url} target="_blank" rel="noreferrer">{item.detail}</a> : item.detail}</li>)}</ul> : <p className="mt-2 text-xs text-[#8b949e]">No evidence was returned. Keep this repository unassessed.</p>}<div className="mt-3 flex flex-wrap items-center gap-3"><button type="button" disabled={assessments[repository.id].status === "Not assessed"} onClick={() => applyAssessment(repository, assessments[repository.id])} className="rounded-md bg-[#238636] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#2ea043] disabled:cursor-not-allowed disabled:opacity-50">Apply suggestion</button><span className="text-xs text-[#8b949e]">Suggestions never change your status until applied.</span></div></>}</div>}
+                    {aiSummaries[repository.id] && <div className="mt-4 w-full rounded-lg border border-[#8957e5]/40 bg-[#161326] p-4 sm:p-5"><div className="flex items-center justify-between gap-2"><p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#d2a8ff]"><Sparkles size={13} /> {aiSummaries[repository.id].analysisVersion===ANALYSIS_VERSION?"Engineering analysis":"AI analysis"}</p><span className="text-xs text-[#8b949e]">{aiSummaries[repository.id].model}</span></div>{aiSummaries[repository.id].error ? <p className="mt-2 text-sm text-[#ff7b72]">{aiSummaries[repository.id].error}</p> : <><div className="mt-2"><MarkdownContent content={aiSummaries[repository.id].summary} /></div><p className="mt-3 text-xs text-[#8b949e]">Generated {relativeDate(aiSummaries[repository.id].generatedAt)} · {aiSummaries[repository.id].analysisVersion===ANALYSIS_VERSION?aiSummaries[repository.id].source:"Previous metadata-only analysis. Generate a new summary for engineering evidence."}</p>{aiSummaries[repository.id].limitations?.length ? <details className="mt-3 text-xs text-[#8b949e]"><summary className="cursor-pointer text-[#d2a8ff]">Evidence limitations</summary><ul className="mt-2 list-disc space-y-1 pl-4">{aiSummaries[repository.id].limitations?.map((item,index)=><li key={index}>{item}</li>)}</ul></details>:null}</>}</div>}{assessments[repository.id] && <div className="mt-3 w-full rounded-lg border border-[#30363d] bg-[#010409] p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold text-[#c9d1d9]">Evidence-based assessment · {assessments[repository.id].confidence} confidence</p><p className="text-xs text-[#8b949e]">Checked {relativeDate(assessments[repository.id].assessedAt)}</p></div>{assessments[repository.id].error ? <p className="mt-2 text-sm text-[#ff7b72]">{assessments[repository.id].error}</p> : <><p className="mt-2 text-sm">Suggested status: <span className="font-semibold">{assessments[repository.id].status}</span></p>{assessments[repository.id].evidence.length > 0 ? <ul className="mt-2 space-y-1.5">{assessments[repository.id].evidence.map((item, index) => <li key={index} className="text-xs leading-5 text-[#8b949e]">• {item.url ? <a className="text-[#58a6ff] hover:underline" href={item.url} target="_blank" rel="noreferrer">{item.detail}</a> : item.detail}</li>)}</ul> : <p className="mt-2 text-xs text-[#8b949e]">No evidence was returned. Keep this repository unassessed.</p>}<div className="mt-3 flex flex-wrap items-center gap-3"><button type="button" disabled={assessments[repository.id].status === "Not assessed"} onClick={() => applyAssessment(repository, assessments[repository.id])} className="rounded-md bg-[#238636] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#2ea043] disabled:cursor-not-allowed disabled:opacity-50">Apply suggestion</button><span className="text-xs text-[#8b949e]">Suggestions never change your status until applied.</span></div></>}</div>}
                   </div>
                 </article>)}
               </div>

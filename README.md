@@ -42,9 +42,11 @@ I built RepoPilot using a modern web application stack:
 - **Personal AI provider APIs** for AI-powered repository analysis.
 - **Gemma 4 (31B)** as the model used for generating repository summaries in the demonstrated configuration.
 
-The application collects relevant GitHub metadata and sends it to the selected personal AI model for analysis. The model generates project overviews, identifies potential risks and recommends actions.
+AI Summary collects default-branch file-tree evidence, up to eight eligible file excerpts, recent issues, pull requests, commits, workflow runs, releases, deployments and accessible Dependabot alerts. The report reviews ten engineering dimensions: requirements/SDLC, architecture, maintainability, testing, CI/CD, security, documentation, configuration/release management, progress/technical debt, and risks/next steps.
 
-An important design decision is that repository summaries use GitHub metadata rather than sending entire source-code repositories to the model.
+AI organized uses the same evidence pipeline for every repository in small batches, with up to four eligible file excerpts per repository. It provides status, priority, evidence-based reason, confidence and coverage. Observed high/critical alerts and failed default-branch CI or production deployments override speculative model recommendations. Manual statuses are only changed when you apply suggestions.
+
+Analysis is read-only and bounded: it does not execute code or tests, inspect every file, or certify security. Missing data is reported as unavailable. API mode requires confirmation before sending sampled code and activity to the chosen AI provider; obvious credentials and sensitive paths are excluded, but this is not a comprehensive secret scan. Use local mode to keep inference on the device.
 
 This makes the analysis focused on repository activity, maintenance and project health.
 
@@ -113,7 +115,7 @@ Keep Ollama bound to loopback (127.0.0.1); do not expose it publicly.
 Allow the browser's local-network permission if requested, type the downloaded
 model name in Settings, and select **Test and use local model**.
 
-Local inference uses the repository metadata already obtained from GitHub; it
+Local inference uses sampled GitHub evidence for AI Summary and AI organized, and repository metadata for AI Talk; it
 does not send prompts to RepoPilot's server. Local settings, workspace results,
 statuses and chat history are stored in the current browser, scoped to the
 signed-in GitHub account, and are separate from API-mode cloud data. Clearing

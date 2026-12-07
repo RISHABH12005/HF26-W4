@@ -42,4 +42,9 @@ for (const path of aiRoutes) {
   // The smoke server has no database connection. All routes must fail closed, even with an old shared key present.
   await request(path, "POST", 503, { headers });
 }
+const evidenceRoute="/api/repositories/engineering-evidence";
+await request(evidenceRoute,"POST",403);
+await request(evidenceRoute,"POST",401,{headers:{Origin:origin}});
+await request(evidenceRoute,"POST",403,{headers:{...headers,Origin:"https://evil.example"}});
+await request(evidenceRoute,"POST",400,{headers,body:{owner:"../invalid",repo:"example",depth:"detail"}});
 console.log("Credential route smoke tests passed: authentication, origin validation, malformed input and fail-closed AI.");
