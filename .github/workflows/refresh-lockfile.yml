@@ -1,48 +1,24 @@
-name: Refresh dependency lockfile
+name: Check dependency lockfile
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "package.json"
+  workflow_dispatch:
 
 permissions:
-  contents: write
-
-concurrency:
-  group: refresh-lockfile-main
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  refresh:
+  verify-lockfile:
     runs-on: ubuntu-latest
-    env:
-      GIT_CONFIG_COUNT: "1"
-      GIT_CONFIG_KEY_0: init.defaultBranch
-      GIT_CONFIG_VALUE_0: main
+    timeout-minutes: 10
     steps:
-      - name: Check out main
+      - name: Check out repository
         uses: actions/checkout@v7
         with:
-          ref: main
-
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-
-      - name: Regenerate package lock
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-
-      - name: Commit updated lockfile
-        run: |
-          if git diff --quiet -- package-lock.json; then
-            echo "package-lock.json is already up to date"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package-lock.json
-          git commit -m "chore(deps): refresh package lockfile"
-          git push origin main
+      - name: Verify manifest and lockfile agree
+        run: npm ci --ignore-scripts --no-audit --no-fund

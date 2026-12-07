@@ -120,3 +120,22 @@ signed-in GitHub account, and are separate from API-mode cloud data. Clearing
 browser site data removes local results. GitHub login and repository sync
 still require internet access. API mode uses the typed supported provider name,
 an encrypted server-side key and a verified active model as before.
+
+### CI/CD and dependency security
+
+- CI lives in `.github/workflows/ci.yml`. It runs on pushes to main, pull
+  requests targeting main, manual dispatch, and a weekly schedule. It audits
+  the locked production and development dependencies (moderate and higher),
+  installs with `npm ci`, type-checks, runs unit tests and lint, builds, and
+  smoke-tests the production server and protected routes.
+- Update `package.json` and `package-lock.json` together in one reviewed
+  commit. The separate manual lockfile check is read-only; it no longer
+  pushes untested changes to main.
+- CD belongs on the existing RepoPilot Render web service linked to main.
+  In Render Settings, select **Auto-Deploy → After CI Checks Pass**. Use
+  `npm ci --no-audit --no-fund && npm run build` for the build command and
+  `npm run start` for the start command. Render then deploys a validated
+  commit rather than deploying every push before its checks finish.
+- For contributors, protect main with the CI status check as a required
+  check on pull requests. Keep GitHub OAuth and database credentials in
+  Render environment variables, never in the workflow or repository.
