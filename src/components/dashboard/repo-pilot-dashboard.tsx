@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   AlertCircle, ArrowDown, ArrowLeft, BookOpen, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, Copy,
   CircleDot, Clock3, ExternalLink, FolderGit2,
-  GitBranch, Github, LayoutDashboard, ListTodo, LoaderCircle, LogOut, Menu, Plus, RefreshCw,
+  GitBranch, Github, LayoutDashboard, ListTodo, LoaderCircle, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw,
   Search, Send, Settings2, ShieldAlert, Sparkles, Star, Trash2, X,
 } from "lucide-react";
 import { deviceComplete, deviceOrganize, loadDeviceEngineeringEvidence, readDevice, readDeviceSettings, writeDevice, deviceKey, type DeviceSettings } from "@/lib/ai/device-ai";
@@ -13,6 +13,7 @@ import { ANALYSIS_VERSION, PORTFOLIO_BATCH_SIZE, evidenceCoverage, summaryPrompt
 import { attachChatEvidence, buildChatMessages, CHAT_QUESTION_LIMIT, retrievalQuestion, splitChatReply } from "@/lib/ai/chat-grounding";
 import { HEALTH_CHECK_VERSION, type CheckState } from "@/lib/engineering/health-check";
 import { normalizeOrganizationMode, resetOrganizationStatuses, type OrganizationMode } from "@/lib/workspace/organization-state";
+import { SIDEBAR_WIDTH, decodeSidebarPreference, encodeSidebarPreference, sidebarPreferenceKey } from "@/lib/ui/sidebar-preference";
 import { parseChatMarkdown } from "@/lib/ui/chat-markdown";
 import { PROVIDERS, type ConnectionStatus } from "@/lib/ai/provider-types";
 import OllamaKeySettings from "@/components/settings/ollama-key-settings";
@@ -40,7 +41,9 @@ const STATUS_DOT_STYLES: Record<ProjectStatus, string> = {
   "On hold": "bg-[#d29922]",
 };
 const navItems = [
-  { label: "Dashboard", icon: LayoutDashboard },
+  { label: "Dashboard", icon: LayoutDashboard, path:"/dashboard" },
+  { label: "AI Talk", icon: Sparkles, path:"/ai-talk" },
+  { label: "Settings", icon: Settings2, path:"/settings" },
 ];
 
 
@@ -295,7 +298,7 @@ export default function RepoPilotDashboard() {
   const [deviceAccount,setDeviceAccount] = useState("");
   const changeDevice = (settings: DeviceSettings) => {
     if (!username) throw new Error("Wait for GitHub to finish loading.");
-    if (organizing || summarizingId !== null || aiChatSending) throw new Error("Wait for the current AI action to finish before switching modes.");
+    if (workspaceClearing || organizing || summarizingId !== null || aiChatSending) throw new Error("Wait for the current workspace action to finish before switching modes.");
     if (device.mode === "api" && settings.mode !== device.mode && workspaceHydrated && workspaceSaveStatus === "saving") throw new Error("Wait for your workspace to finish saving.");
     if (device.mode === "local" && settings.mode !== device.mode && workspaceHydrated) writeDevice(username,"workspace",{...buildWorkspacePayload(),aiUsage});
     writeDevice(username,"settings",settings);
@@ -322,8 +325,43 @@ export default function RepoPilotDashboard() {
   const [organizing, setOrganizing] = useState(false);
   const [organizationProgress, setOrganizationProgress] = useState({done:0,total:0});
   const [organizationError, setOrganizationError] = useState("");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
-  const [sidebarWidth, setSidebarWidth] = useState(76);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const sidebarWidth=sidebarCollapsed?SIDEBAR_WIDTH.collapsed:SIDEBAR_WIDTH.expanded;
+  const mobileMenuTriggerRef=useRef<HTMLButtonElement>(null);
+  const mobileMenuCloseRef=useRef<HTMLButtonElement>(null);
+  const sidebarRef=useRef<HTMLElement>(null);
+  const sidebarAccount=(githubUser?.login||username).toLowerCase();
+  useLayoutEffect(()=>{
+    if(!sidebarAccount)return;
+    try {setSidebarCollapsed(decodeSidebarPreference(localStorage.getItem(sidebarPreferenceKey(sidebarAccount))));}
+    catch {setSidebarCollapsed(false);}
+    try {setAiSidebarOpen(localStorage.getItem(`repopilot-ai-sidebar:${sidebarAccount.toLowerCase()}`)==="true");}
+    catch {setAiSidebarOpen(false);}
+  },[sidebarAccount]);
+  useEffect(()=>{
+    const media=window.matchMedia("(min-width: 1024px)");
+    const onResize=()=>{if(media.matches)setMobileMenuOpen(false);};
+    media.addEventListener("change",onResize);
+    return ()=>media.removeEventListener("change",onResize);
+  },[]);
+  useEffect(()=>{
+    if(!mobileMenuOpen)return;
+    const oldOverflow=document.body.style.overflow;
+    document.body.style.overflow="hidden";
+    mobileMenuCloseRef.current?.focus();
+    const handleKey=(event:KeyboardEvent)=>{
+      if(event.key==="Escape"){event.preventDefault();setMobileMenuOpen(false);requestAnimationFrame(()=>mobileMenuTriggerRef.current?.focus());}
+      if(event.key==="Tab"){
+        const controls=Array.from(sidebarRef.current?.querySelectorAll<HTMLElement>("button:not([disabled]), a[href]")||[]).filter(el=>el.getClientRects().length>0);
+        if(!controls.length)return;
+        const first=controls[0],last=controls[controls.length-1];
+        if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+        else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+      }
+    };
+    document.addEventListener("keydown",handleKey);
+    return ()=>{document.body.style.overflow=oldOverflow;document.removeEventListener("keydown",handleKey);};
+  },[mobileMenuOpen]);
   const [aiChatWidth, setAiChatWidth] = useState(460);
   const [aiSidebarOpen, setAiSidebarOpen] = useState(false);
   const [aiChatRepositoryId, setAiChatRepositoryId] = useState<number | null>(null);
@@ -364,6 +402,7 @@ export default function RepoPilotDashboard() {
   const [workspaceSaveStatus, setWorkspaceSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [workspaceSaveError, setWorkspaceSaveError] = useState("");
   const [workspaceSaveRetry, setWorkspaceSaveRetry] = useState(0);
+  const [workspaceClearing, setWorkspaceClearing] = useState(false);
   const workspaceSaveQueue = useRef<Promise<void>>(Promise.resolve());
 
   const buildWorkspacePayload = useCallback(() => ({
@@ -484,26 +523,27 @@ export default function RepoPilotDashboard() {
   }, [username, deviceAccount, device.mode, workspaceHydrated, buildWorkspacePayload, aiUsage, workspaceSaveRetry]);
 
   const clearAllWorkspaceData = async () => {
-    if (device.mode === "local") {
-      if (!window.confirm("Clear this account’s local workspace and chats on this device? Cloud data will remain unchanged.")) return;
-      Object.keys(localStorage).filter(key=>key.startsWith(deviceKey(username,"")) && key!==deviceKey(username,"settings")).forEach(key=>localStorage.removeItem(key));
-      setAiOrganization(null);setOrganizationMode("manual");setAiSummaries({});setAssessments({});setAiChatMessages([]);setActivity([]);setAiUsage({total:0,chats:0,summaries:0,organization:0});setRepositories(items=>items.map(repo=>({...repo,status:repo.archived?"On hold":"Not assessed"})));return;
-    }
-    const confirmed = window.confirm("Clear all RepoPilot workspace data saved for this GitHub account? This resets project statuses, AI suggestions, AI usage counts, and activity history in the workspace database. It does not delete GitHub repositories or disconnect your GitHub account.");
-    if (!confirmed) return;
-
+    if(!workspaceHydrated||workspaceClearing||workspaceSaveStatus==="saving"||organizing||summarizingId!==null||assessingId!==null||aiChatSending||aiChatHistoryLoading||signingOut||loading)return;
+    const local=device.mode==="local";
+    const scope=local?"this browser on this device":"your GitHub account’s cloud workspace";
+    if(!window.confirm(`Permanently clear RepoPilot data in ${scope}? Project statuses, AI recommendations, summaries, assessments, chats, activity and usage history will be reset. GitHub repositories, your account, AI connection and other workspace mode will remain unchanged.`))return;
+    setWorkspaceClearing(true);
     setWorkspaceSaveStatus("saving");
     setWorkspaceSaveError("");
     try {
-      await workspaceSaveQueue.current;
-      const response = await fetch("/api/workspace", { method: "DELETE" });
-      const result = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) throw new Error(result.error || "Could not clear the saved workspace.");
-
-      try {
-        Object.keys(localStorage).filter((key) => key.startsWith("repopilot-") && !key.startsWith("repopilot-device:")).forEach((key) => localStorage.removeItem(key));
-      } catch { /* Continue with the in-memory reset if browser storage is unavailable. */ }
-      setRepositories((items) => items.map((item) => ({ ...item, status: item.archived ? "On hold" : "Not assessed" })));
+      if(local){
+        Object.keys(localStorage).filter(key=>key.startsWith(deviceKey(username,""))&&key!==deviceKey(username,"settings")).forEach(key=>localStorage.removeItem(key));
+      }else{
+        await workspaceSaveQueue.current;
+        const response=await fetch("/api/workspace",{method:"DELETE"});
+        const result=await response.json().catch(()=>({})) as {error?:string};
+        if(!response.ok)throw new Error(result.error||"Could not clear the saved workspace.");
+        // Preserve navigation preferences, AI settings, local-mode data and other accounts.
+        try {
+          for(const kind of ["ai-usage","statuses","ai-organization"])localStorage.removeItem(`repopilot-${kind}:${username.toLowerCase()}`);
+        }catch{/* Cloud reset has already succeeded. */}
+      }
+      setRepositories(resetOrganizationStatuses);
       setAiOrganization(null);
       setOrganizationMode("manual");
       setAiSummaries({});
@@ -511,16 +551,16 @@ export default function RepoPilotDashboard() {
       setAiChatMessages([]);
       setAiChatInput("");
       setAiChatError("");
-      setAiUsage({ total: 0, chats: 0, summaries: 0, organization: 0 });
+      setAiUsage({total:0,chats:0,summaries:0,organization:0});
       setActivity([]);
       setOrganizationError("");
       setQuery("");
       setFilter("All projects");
       setWorkspaceSaveStatus("saved");
-    } catch (cause) {
-      setWorkspaceSaveError(cause instanceof Error ? cause.message : "Could not clear the saved workspace.");
+    }catch(cause){
+      setWorkspaceSaveError(cause instanceof Error?cause.message:"Could not clear the saved workspace.");
       setWorkspaceSaveStatus("error");
-    }
+    }finally{setWorkspaceClearing(false);}
   };
 
   const navigateTo = (label: string) => {
@@ -596,27 +636,6 @@ export default function RepoPilotDashboard() {
         note: "",
       })));
       setUsername(data.username);
-      const sidebarPreferenceKey = `repopilot-sidebar:${data.username.toLowerCase()}`;
-      try {
-        const savedSidebarPreference = localStorage.getItem(sidebarPreferenceKey);
-        if (savedSidebarPreference) {
-          const preference = JSON.parse(savedSidebarPreference) as { collapsed?: boolean; width?: number };
-          const collapsed = typeof preference.collapsed === "boolean" ? preference.collapsed : false;
-          setSidebarCollapsed(collapsed);
-          setSidebarWidth(collapsed ? 76 : 260);
-          // Normalize older custom-width preferences now that manual resizing is removed.
-          localStorage.setItem(sidebarPreferenceKey, JSON.stringify({ collapsed, width: collapsed ? 76 : 260 }));
-        } else {
-          // First visit keeps the existing expanded default; later visits restore the user's choice.
-          setSidebarCollapsed(false);
-          setSidebarWidth(260);
-          localStorage.setItem(sidebarPreferenceKey, JSON.stringify({ collapsed: false, width: 260 }));
-        }
-        setAiSidebarOpen(localStorage.getItem(`repopilot-ai-sidebar:${data.username.toLowerCase()}`) === "true");
-      } catch {
-        setSidebarCollapsed(false);
-        setSidebarWidth(260);
-      }
       setLastSynced(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Repository import failed.");
@@ -963,22 +982,16 @@ export default function RepoPilotDashboard() {
     return () => window.clearInterval(interval);
   }, [githubUser, importRepositories]);
 
-  const saveSidebarPreference = (collapsed: boolean, width: number) => {
-    if (!username) return;
-    try {
-      localStorage.setItem(
-        `repopilot-sidebar:${username.toLowerCase()}`,
-        JSON.stringify({ collapsed, width: collapsed ? 76 : width }),
-      );
-    } catch { /* Keep the current in-memory sidebar state if browser storage is unavailable. */ }
-  };
-
   const toggleSidebar = () => {
-    const nextCollapsed = !sidebarCollapsed;
-    const nextWidth = nextCollapsed ? 76 : 260;
-    setSidebarCollapsed(nextCollapsed);
-    setSidebarWidth(nextWidth);
-    saveSidebarPreference(nextCollapsed, nextWidth);
+    const collapsed=!sidebarCollapsed;
+    setSidebarCollapsed(collapsed);
+    if(!sidebarAccount)return;
+    try {localStorage.setItem(sidebarPreferenceKey(sidebarAccount),encodeSidebarPreference(collapsed));}
+    catch { /* Preference remains usable in memory. */ }
+  };
+  const closeMobileMenu = () => {
+    setMobileMenuOpen(false);
+    requestAnimationFrame(()=>mobileMenuTriggerRef.current?.focus());
   };
   const resizeAiChat = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.buttons !== 1) return;
@@ -1010,41 +1023,57 @@ export default function RepoPilotDashboard() {
   const isRepositoryPage = isOverviewPage || ["/repositories", "/work-board", "/priorities"].includes(pathname);
   const isActivityPage = pathname === "/activity";
   const isSettingsPage = pathname === "/settings";
+  const usageItems=[
+    {label:"AI chats",count:aiUsage.chats,color:"#a371f7",icon:Bot},
+    {label:"Summaries",count:aiUsage.summaries,color:"#58a6ff",icon:BookOpen},
+    {label:"Organize runs",count:aiUsage.organization,color:"#3fb950",icon:ListTodo},
+  ];
+  const usageCategorized=usageItems.reduce((sum,item)=>sum+Math.max(0,item.count),0);
+  const usageDenominator=Math.max(aiUsage.total,usageCategorized);
+  const canClearWorkspace=workspaceHydrated&&!workspaceClearing&&workspaceSaveStatus!=="saving"&&!organizing&&summarizingId===null&&assessingId===null&&!aiChatSending&&!aiChatHistoryLoading&&!signingOut&&!loading;
 
 
 
   return (
-    <div className="min-h-screen bg-[#0d1117] text-[#e6edf3]">
-      {mobileMenuOpen && <button aria-label="Close navigation" className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={() => setMobileMenuOpen(false)} />}
-      <aside id="workspace-sidebar" style={{ width: mobileMenuOpen ? "min(280px, 85vw)" : sidebarWidth, boxSizing: "border-box" }} className={`fixed inset-y-0 left-0 z-40 flex flex-col overflow-x-hidden overflow-y-auto overscroll-contain border-r border-[#30363d] bg-[#0d1117] py-4 transition-[width,transform] duration-200 ease-out lg:translate-x-0 ${sidebarCollapsed && !mobileMenuOpen ? "px-2" : "px-3"} ${mobileMenuOpen ? "translate-x-0" : "-translate-x-full"}`}>
-        <div className={`relative flex w-full min-w-0 items-center gap-2 pb-4 ${sidebarCollapsed && !mobileMenuOpen ? "justify-center" : "px-2"}`}>
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f0f6fc] text-[#0d1117]"><Github size={22} /></div>
-          {(!sidebarCollapsed || mobileMenuOpen) && <div className="min-w-0 flex-1 overflow-hidden"><p className="truncate text-sm font-semibold text-[#f0f6fc]">RepoPilot</p><p className="text-xs leading-4 text-[#8b949e]">Your repository workspace</p></div>}
-          <button className="absolute right-0 top-0 rounded-md p-1.5 text-[#8b949e] hover:bg-[#21262d] lg:hidden" onClick={() => setMobileMenuOpen(false)} aria-label="Close menu"><X size={17} /></button>
+    <div style={{"--sidebar-width":`${sidebarWidth}px`} as React.CSSProperties} className="min-h-screen bg-[#0d1117] text-[#e6edf3]">
+      {mobileMenuOpen&&<button type="button" tabIndex={-1} aria-label="Close navigation" className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={closeMobileMenu}/>}
+      <aside ref={sidebarRef} id="workspace-sidebar" aria-label="Workspace navigation" role={mobileMenuOpen?"dialog":undefined} aria-modal={mobileMenuOpen?true:undefined} data-open={mobileMenuOpen} data-collapsed={sidebarCollapsed} className="workspace-sidebar fixed inset-y-0 left-0 z-40 flex h-[100dvh] flex-col border-r border-[#30363d] bg-[#10151d]">
+        <div className="workspace-sidebar-inner flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3 py-4">
+          <div className="workspace-brand flex min-w-0 items-center gap-3 rounded-xl px-2 py-2">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#8957e5]/40 bg-[#8957e5]/15 text-[#d2a8ff]"><FolderGit2 size={23}/></span>
+            <div className="workspace-sidebar-label min-w-0 flex-1">
+              <p className="truncate text-base font-bold tracking-tight text-[#f0f6fc]">RepoPilot<span className="text-[#a371f7]">.</span></p>
+              <p className="truncate text-[11px] text-[#8b949e]">Repository workspace</p>
+            </div>
+            <button ref={mobileMenuCloseRef} type="button" onClick={closeMobileMenu} aria-label="Close navigation menu" className="shrink-0 rounded-lg p-2 text-[#8b949e] hover:bg-[#21262d] focus-visible:ring-2 focus-visible:ring-[#58a6ff] lg:hidden"><X size={18}/></button>
+          </div>
+          <div className="mx-2 my-4 border-t border-[#30363d]"/>
+          <p className="workspace-sidebar-label mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-[#8b949e]">Workspace</p>
+          <nav aria-label="Workspace pages" className="space-y-1">
+            {navItems.map(({label,icon:Icon,path})=>{
+              const current=pathname===path||(label==="Dashboard"&&pathname==="/");
+              return <button key={label} type="button" onClick={()=>{if(mobileMenuOpen)closeMobileMenu();if(pathname!==path)router.push(path);}} title={label} aria-label={label} aria-current={current?"page":undefined} className={`workspace-nav-item relative flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${current?"bg-[#21283a] font-semibold text-[#f0f6fc]":"text-[#8b949e] hover:bg-[#161b22] hover:text-[#e6edf3]"}`}>
+                {current&&<span aria-hidden="true" className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-[#a371f7]"/>}
+                <Icon size={18} className={`shrink-0 ${current||label==="AI Talk"?"text-[#d2a8ff]":""}`}/>
+                <span className="workspace-sidebar-label min-w-0 truncate">{label}</span>
+              </button>;
+            })}
+          </nav>
+          <div className="mt-auto pt-5">
+            {githubUser&&<div className="workspace-account flex min-w-0 items-center gap-2 border-t border-[#30363d] px-2 pt-3">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#30363d] bg-[#161b22] text-[#8b949e]"><Github size={16}/></span>
+              <div className="workspace-sidebar-label min-w-0 flex-1"><p className="truncate text-xs font-medium text-[#c9d1d9]">@{githubUser.login}</p><p className="mt-0.5 flex items-center gap-1 text-[10px] text-[#3fb950]"><span className="h-1.5 w-1.5 rounded-full bg-[#3fb950]"/> Connected</p></div>
+            </div>}
+          </div>
         </div>
-        {(!sidebarCollapsed || mobileMenuOpen) && <div className="mt-5 px-2 text-xs font-semibold text-[#8b949e]">Workspace</div>}
-        <nav className="mt-2 space-y-1">
-          {navItems.map(({ label, icon: Icon }) => <button key={label} type="button" onClick={() => navigateTo(label)} title={sidebarCollapsed && !mobileMenuOpen ? label : undefined} aria-label={label} className={`flex min-h-10 w-full min-w-0 items-center overflow-hidden rounded-md border-l-2 py-2 text-sm transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${sidebarCollapsed && !mobileMenuOpen ? "justify-center px-0" : "gap-2.5 px-2.5 text-left"} ${activeNav === label ? "border-l-[#f78166] bg-[#161b22] font-semibold text-[#f0f6fc]" : "border-l-transparent text-[#c9d1d9] hover:bg-[#161b22]"}`}><Icon size={16} className={`shrink-0 ${activeNav === label ? "text-[#f0f6fc]" : "text-[#8b949e]"}`} />{(!sidebarCollapsed || mobileMenuOpen) && <span className="min-w-0 truncate">{label}</span>}</button>) }
-        </nav>
-        <nav className="mt-2 space-y-1">
-          <button type="button" onClick={() => { setMobileMenuOpen(false); router.push("/ai-talk"); }} title="AI Talk" aria-label="AI Talk" className={`flex min-h-10 w-full min-w-0 items-center overflow-hidden rounded-md border-l-2 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8957e5] ${sidebarCollapsed && !mobileMenuOpen ? "justify-center px-0" : "gap-2.5 px-2.5 text-left"} ${pathname === "/ai-talk" ? "border-l-[#8957e5] bg-[#211638] font-semibold text-[#e6d5ff]" : "border-l-transparent text-[#c9d1d9] hover:bg-[#161b22]"}`}><Sparkles size={16} className="shrink-0 text-[#d2a8ff]" />{(!sidebarCollapsed || mobileMenuOpen) && <span className="truncate">AI Talk</span>}</button>
-          <button type="button" onClick={() => navigateTo("Settings")} title="Settings" aria-label="Settings" className={`flex min-h-10 w-full min-w-0 items-center overflow-hidden rounded-md border-l-2 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] ${sidebarCollapsed && !mobileMenuOpen ? "justify-center px-0" : "gap-2.5 px-2.5 text-left"} ${activeNav === "Settings" ? "border-l-[#f78166] bg-[#161b22] font-semibold text-[#f0f6fc]" : "border-l-transparent text-[#c9d1d9] hover:bg-[#161b22]"}`}><Settings2 size={16} className={`shrink-0 ${activeNav === "Settings" ? "text-[#f0f6fc]" : "text-[#8b949e]"}`} />{(!sidebarCollapsed || mobileMenuOpen) && <span className="truncate">Settings</span>}</button>
-        </nav>
-        <div className="absolute right-1 top-1/2 z-50 hidden -translate-y-1/2 lg:block">
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-expanded={!sidebarCollapsed}
-            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="flex h-10 w-7 items-center justify-center rounded-full border border-[#30363d] bg-[#161b22] text-[#8b949e] shadow-lg transition hover:border-[#8957e5]/60 hover:bg-[#211638] hover:text-[#d2a8ff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8957e5]/70"
-          >
-            <ChevronRight size={15} className={sidebarCollapsed ? "" : "rotate-180"} />
+        <div className="hidden shrink-0 border-t border-[#30363d] p-3 lg:block">
+          <button type="button" onClick={toggleSidebar} aria-label={sidebarCollapsed?"Expand sidebar":"Collapse sidebar"} aria-expanded={!sidebarCollapsed} aria-controls="workspace-sidebar" title={sidebarCollapsed?"Expand sidebar":"Collapse sidebar"} className="workspace-nav-item flex min-h-10 w-full items-center gap-3 rounded-lg px-3 text-sm text-[#8b949e] transition-colors hover:bg-[#21262d] hover:text-[#e6edf3] focus-visible:ring-2 focus-visible:ring-[#58a6ff]">
+            {sidebarCollapsed?<PanelLeftOpen size={18} className="shrink-0"/>:<PanelLeftClose size={18} className="shrink-0"/>}<span className="workspace-sidebar-label truncate">Collapse sidebar</span>
           </button>
         </div>
       </aside>
 
-      <main style={{ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties} className="min-h-screen min-w-0 pl-0 transition-[padding] duration-200 lg:pl-[var(--sidebar-width)]">
+      <main inert={mobileMenuOpen?true:undefined} className="workspace-main min-h-screen min-w-0">
         {(aiSidebarOpen || pathname === "/ai-talk") && <>
           {pathname !== "/ai-talk" && <button aria-label="Close AI Talk" onClick={toggleAiSidebar} className="fixed inset-0 z-30 bg-black/40" />}
           <aside style={{ width: pathname === "/ai-talk" ? "100vw" : aiChatWidth, maxWidth: "100vw" }} className={`fixed z-50 flex h-[100dvh] max-w-full flex-col bg-[#0d1117] ${pathname === "/ai-talk" ? "inset-0" : "inset-y-0 right-0 border-l border-[#30363d] shadow-2xl"}`}>
@@ -1169,7 +1198,7 @@ export default function RepoPilotDashboard() {
 
         <div className="mx-auto max-w-[1480px] px-4 py-6 sm:px-6 lg:px-8">
           <div className="flex flex-col gap-4 border-b border-[#30363d] pb-5 md:flex-row md:items-start md:justify-between">
-            <div className="flex min-w-0 items-start gap-3"><button type="button" onClick={() => setMobileMenuOpen(true)} aria-label="Open navigation menu" aria-controls="workspace-sidebar" aria-expanded={mobileMenuOpen} className="mt-0 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#30363d] bg-[#161b22] text-[#c9d1d9] transition hover:border-[#58a6ff] hover:bg-[#21262d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] lg:hidden"><Menu size={19}/></button><div className="min-w-0"><h1 className="mt-0 text-2xl font-semibold tracking-tight sm:text-[28px]">{activeNav === "Dashboard" ? "Dashboard" : activeNav === "Repositories" ? "Your repositories" : activeNav}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-[#8b949e]">{activeNav === "Overview" ? "Review your repositories, assess project health, and decide what to work on next." : activeNav === "Repositories" ? "Browse, search, categorize, and update your GitHub repositories." : activeNav === "Work board" ? "Track projects currently in progress." : activeNav === "Priorities" ? "Focus on repositories that need attention first." : activeNav === "Activity history" ? "Review your recent workspace changes." : "Manage your GitHub account and workspace preferences."}</p></div></div>
+            <div className="flex min-w-0 items-start gap-3"><button ref={mobileMenuTriggerRef} type="button" onClick={() => setMobileMenuOpen(true)} aria-label="Open navigation menu" aria-controls="workspace-sidebar" aria-expanded={mobileMenuOpen} className="mt-0 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#30363d] bg-[#161b22] text-[#c9d1d9] transition hover:border-[#58a6ff] hover:bg-[#21262d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] lg:hidden"><Menu size={19}/></button><div className="min-w-0"><h1 className="mt-0 text-2xl font-semibold tracking-tight sm:text-[28px]">{activeNav === "Dashboard" ? "Dashboard" : activeNav === "Repositories" ? "Your repositories" : activeNav}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-[#8b949e]">{activeNav === "Overview" || activeNav === "Dashboard" ? "Review your repositories, assess project health, and decide what to work on next." : activeNav === "Repositories" ? "Browse, search, categorize, and update your GitHub repositories." : activeNav === "Work board" ? "Track projects currently in progress." : activeNav === "Priorities" ? "Focus on repositories that need attention first." : activeNav === "Activity history" ? "Review your recent workspace changes." : "Manage your GitHub account and workspace preferences."}</p></div></div>
             
           </div>
 
@@ -1270,36 +1299,34 @@ export default function RepoPilotDashboard() {
 
           {isSettingsPage && <section className="mt-7 space-y-5">
             <OllamaKeySettings key={username} device={device} onDeviceChange={changeDevice} />
-            <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
-              <div className="rounded-xl border border-[#30363d] bg-[#0d1117] p-5">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#1f6feb]/15 text-[#79c0ff]"><Github size={20}/></div>
-                  <div className="min-w-0 flex-1"><h2 className="font-semibold text-[#f0f6fc]">GitHub connection</h2><p className="mt-1 text-sm text-[#8b949e]">Your repositories are read from your connected GitHub account.</p><p className="mt-3 text-sm text-[#c9d1d9]">{githubUser ? <><span className="text-[#3fb950]">●</span> Connected as <strong>@{githubUser.login}</strong></> : "Not connected"}</p>
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      {githubUser ? <>
-                        <button type="button" onClick={() => void importRepositories()} disabled={loading || signingOut} className="inline-flex min-h-9 items-center gap-2 rounded-md border border-[#1f6feb]/60 bg-[#1f6feb]/10 px-3 py-2 text-sm font-medium text-[#79c0ff] transition hover:bg-[#1f6feb]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] disabled:cursor-wait disabled:opacity-50"><RefreshCw size={14} className={loading ? "animate-spin" : ""}/>{loading ? "Syncing GitHub…" : "Sync GitHub"}</button>
-                        <a href={"https://github.com/" + githubUser.login} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-2 rounded-md border border-[#30363d] px-3 py-2 text-sm text-[#c9d1d9] transition hover:border-[#58a6ff] hover:bg-[#161b22]">Open GitHub profile <ExternalLink size={13}/></a>
-                        <button type="button" onClick={() => void handleSignOut()} disabled={signingOut || loading} className="inline-flex min-h-9 items-center gap-2 rounded-md border border-[#da3633]/60 px-3 py-2 text-sm font-medium text-[#ff7b72] transition hover:bg-[#da3633]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff7b72] disabled:cursor-wait disabled:opacity-50"><LogOut size={14}/>{signingOut ? "Signing out…" : "Sign out"}</button>
-                      </> : <a href="/api/auth/github" className="inline-flex items-center gap-2 rounded-md border border-[#30363d] px-3 py-2 text-sm hover:border-[#58a6ff] hover:bg-[#161b22]">Connect GitHub <ExternalLink size={13}/></a>}
-                    </div></div>
+            <div className="grid gap-4 2xl:grid-cols-2">
+              <section aria-label="GitHub connection" className="min-w-0 rounded-xl border border-[#30363d] bg-[#0d1117] p-4 sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#1f6feb]/30 bg-[#1f6feb]/10 text-[#79c0ff]"><Github size={22}/></span><div><h2 className="font-semibold text-[#f0f6fc]">GitHub connection</h2><p className="mt-0.5 text-xs text-[#8b949e]">Repository access</p></div></div>
+                  <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${githubUser?"border-[#238636]/40 bg-[#238636]/10 text-[#3fb950]":"border-[#30363d] text-[#8b949e]"}`}>{githubUser?<CheckCircle2 size={12}/>:<CircleDot size={12}/>} {githubUser?"Connected":"Not connected"}</span>
                 </div>
-              </div>
-              <div className="rounded-xl border border-[#30363d] bg-[#0d1117] p-5">
-                <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold text-[#f0f6fc]">AI usage</h2><p className="mt-1 text-sm text-[#8b949e]">{device.mode==="local"?"Completed AI actions stored on this device.":"Completed AI actions in your GitHub workspace (all connected providers)."}</p></div><span className="rounded-lg bg-[#8957e5]/15 p-2 text-[#d2a8ff]"><Sparkles size={18}/></span></div>
-                <div className="mt-5 flex items-end gap-2"><span className="text-4xl font-semibold tracking-tight tabular-nums text-[#f0f6fc]">{aiUsage.total.toLocaleString()}</span><span className="pb-1 text-sm text-[#8b949e]">total actions</span></div>
-                <div className="mt-5 grid grid-cols-3 gap-2">
-                  <div className="rounded-lg bg-[#161b22] p-3"><p className="text-xl font-semibold tabular-nums text-[#d2a8ff]">{aiUsage.chats} <span className="text-xs font-normal text-[#8b949e]">({aiUsage.total ? Math.round(aiUsage.chats / aiUsage.total * 100) : 0}%)</span></p><p className="mt-1 text-xs text-[#8b949e]">AI chats</p></div>
-                  <div className="rounded-lg bg-[#161b22] p-3"><p className="text-xl font-semibold tabular-nums text-[#79c0ff]">{aiUsage.summaries} <span className="text-xs font-normal text-[#8b949e]">({aiUsage.total ? Math.round(aiUsage.summaries / aiUsage.total * 100) : 0}%)</span></p><p className="mt-1 text-xs text-[#8b949e]">Summaries</p></div>
-                  <div className="rounded-lg bg-[#161b22] p-3"><p className="text-xl font-semibold tabular-nums text-[#3fb950]">{aiUsage.organization} <span className="text-xs font-normal text-[#8b949e]">({aiUsage.total ? Math.round(aiUsage.organization / aiUsage.total * 100) : 0}%)</span></p><p className="mt-1 text-xs text-[#8b949e]">Organize runs</p></div>
+                {githubUser?<div className="mt-4 rounded-lg border border-[#30363d] bg-[#161b22] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-2.5"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#21262d] text-sm font-bold text-[#c9d1d9]">{githubUser.login.slice(0,2).toUpperCase()}</span><div className="min-w-0"><p className="break-all text-sm font-semibold text-[#e6edf3]">@{githubUser.login}</p><a href={`https://github.com/${githubUser.login}`} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 text-xs text-[#79c0ff] hover:underline">View profile <ExternalLink size={11}/></a></div></div><div className="text-xs text-[#8b949e]"><p className="font-semibold tabular-nums text-[#c9d1d9]">{repositories.length.toLocaleString()} repositories</p><p className="mt-1">{lastSynced?`Synced ${lastSynced}`:"Waiting for sync"}</p></div></div>
+                </div>:<p className="mt-4 text-sm text-[#8b949e]">Connect your GitHub account to import repositories.</p>}
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {githubUser?<><button type="button" onClick={()=>void importRepositories()} disabled={loading||signingOut||workspaceClearing} className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-[#1f6feb]/50 bg-[#1f6feb]/10 px-3 text-sm font-medium text-[#79c0ff] transition hover:bg-[#1f6feb]/20 disabled:cursor-wait disabled:opacity-50 sm:flex-none"><RefreshCw size={15} className={loading?"animate-spin":""}/>{loading?"Syncing…":"Sync GitHub"}</button>
+                  <button type="button" onClick={()=>void handleSignOut()} disabled={signingOut||loading||workspaceClearing} className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-[#30363d] px-3 text-sm font-medium text-[#ff7b72] transition hover:border-[#da3633]/50 hover:bg-[#da3633]/10 disabled:opacity-50 sm:ml-auto sm:flex-none"><LogOut size={15}/>{signingOut?"Signing out…":"Sign out"}</button></>:<a href="/api/auth/github" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#30363d] px-3 text-sm text-[#79c0ff] hover:border-[#58a6ff]"><Github size={15}/> Connect GitHub</a>}
                 </div>
-                <p className="mt-3 text-[11px] leading-5 text-[#6e7681]">Counts start after account-backed tracking is deployed. This is a request count, not token, time, or billing usage; it is synchronized through Supabase PostgreSQL for this GitHub account.</p>
-                <p role="status" aria-live="polite" className={`mt-2 text-xs ${workspaceSaveStatus === "error" ? "text-[#ff7b72]" : workspaceSaveStatus === "saved" ? "text-[#3fb950]" : "text-[#8b949e]"}`}>{workspaceSaveStatus === "saving" ? "Saving workspace…" : workspaceSaveStatus === "saved" ? "Workspace saved" : workspaceSaveStatus === "error" ? "Workspace save failed or timed out. Please retry; check Render logs for the database error." : "Waiting for workspace changes…"}</p>
-                {workspaceSaveStatus === "error" && workspaceSaveError && <p role="alert" className="mt-1 break-words text-xs text-[#ff7b72]">{workspaceSaveError}</p>}
-              </div>
+              </section>
+              <section aria-label="AI usage" className="min-w-0 rounded-xl border border-[#30363d] bg-[#0d1117] p-4 sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#8957e5]/30 bg-[#8957e5]/10 text-[#d2a8ff]"><Sparkles size={20}/></span><div><h2 className="font-semibold text-[#f0f6fc]">AI usage</h2><p className="mt-0.5 text-xs text-[#8b949e]">{device.mode==="local"?"On this device":"Across connected API providers"}</p></div></div><span className="rounded-full border border-[#30363d] px-2.5 py-1 text-xs text-[#8b949e]">{device.mode==="local"?"Local":"API"}</span></div>
+                <div className="mt-4 flex items-baseline gap-2"><span className="text-3xl font-semibold tracking-tight tabular-nums text-[#f0f6fc]">{aiUsage.total.toLocaleString()}</span><span className="text-xs text-[#8b949e]">completed actions</span></div>
+                <div aria-hidden="true" className="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-[#21262d]">{usageItems.map(item=><span key={item.label} style={{width:`${usageDenominator?Math.max(0,item.count)/usageDenominator*100:0}%`,backgroundColor:item.color}}/>)}</div>
+                <div className="mt-4 grid gap-2 sm:grid-cols-3">{usageItems.map(({label,count,color,icon:Icon})=><div key={label} className="min-w-0 rounded-lg border border-[#30363d] bg-[#161b22] p-3"><div className="flex items-center gap-1.5 text-xs text-[#8b949e]"><Icon size={14} style={{color}} className="shrink-0"/><span className="truncate">{label}</span></div><div className="mt-2 flex flex-wrap items-baseline gap-x-2"><p style={{color}} className="text-xl font-semibold tabular-nums">{count.toLocaleString()}</p><p className="text-xs tabular-nums text-[#8b949e]">{usageDenominator?Math.round(Math.max(0,count)/usageDenominator*100):0}%</p></div></div>)}</div>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#30363d] pt-3"><p className="text-xs leading-5 text-[#8b949e]">Action counts, not token or billing usage.</p><span role="status" aria-live="polite" className={`inline-flex items-center gap-1 text-xs ${workspaceSaveStatus==="saved"?"text-[#3fb950]":workspaceSaveStatus==="error"?"text-[#ff7b72]":"text-[#8b949e]"}`}>{workspaceSaveStatus==="saved"?<><CheckCircle2 size={13}/> Saved</>:workspaceSaveStatus==="saving"?<><LoaderCircle size={13} className="animate-spin"/> Saving…</>:workspaceSaveStatus==="error"?"Save failed":"Waiting for changes"}</span></div>
+                {workspaceSaveStatus==="error"&&<div className="mt-2 flex flex-wrap items-start justify-between gap-2"><p role="alert" className="min-w-0 flex-1 break-words text-xs text-[#ff7b72]">{workspaceSaveError||"Workspace could not be saved."}</p><button type="button" disabled={!workspaceHydrated||workspaceClearing} onClick={()=>setWorkspaceSaveRetry(n=>n+1)} className="text-xs text-[#79c0ff] hover:underline disabled:opacity-50">Retry save</button></div>}
+              </section>
             </div>
-            <div className="rounded-xl border border-[#30363d] bg-[#0d1117] p-5">
-              <div className="flex items-start gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#da3633]/10 text-[#ff7b72]"><Trash2 size={19}/></div><div className="min-w-0 flex-1"><h2 className="font-semibold text-[#f0f6fc]">Clear workspace data</h2><p className="mt-1 max-w-2xl text-sm leading-6 text-[#8b949e]">Remove project statuses, AI organization results, AI summaries, assessments, AI usage counts, and activity history saved for this GitHub account. Your GitHub repositories and account are not deleted or disconnected.</p><button type="button" onClick={clearAllWorkspaceData} className="mt-4 inline-flex items-center gap-2 rounded-md border border-[#da3633]/60 px-3.5 py-2 text-sm font-medium text-[#ff7b72] transition hover:bg-[#da3633]/10"><Trash2 size={14}/> Clear all workspace data</button></div></div>
-            </div>
+            <section aria-label="Clear workspace data" className="rounded-xl border border-[#da3633]/35 bg-[#da3633]/[0.04] p-4 sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#da3633]/30 bg-[#da3633]/10 text-[#ff7b72]"><Trash2 size={20}/></span><div><h2 className="font-semibold text-[#f0f6fc]">Clear workspace data</h2><p className="mt-0.5 text-xs text-[#8b949e]">{device.mode==="local"?"Local workspace · this browser":"Cloud workspace · this GitHub account"}</p></div></div><span className="rounded-full border border-[#da3633]/40 px-2.5 py-1 text-xs text-[#ff7b72]">Permanent action</span></div>
+              <div className="mt-4 rounded-lg border border-[#da3633]/20 bg-[#0d1117] p-3"><p className="text-xs font-medium text-[#c9d1d9]">What will be cleared</p><div className="mt-2 flex flex-wrap gap-1.5">{["Project statuses","AI recommendations & summaries","Assessments","Chat history","Activity & usage"].map(item=><span key={item} className="rounded-md border border-[#30363d] bg-[#161b22] px-2 py-1 text-xs text-[#8b949e]">{item}</span>)}</div><p className="mt-3 flex items-start gap-1.5 text-xs leading-5 text-[#8b949e]"><ShieldAlert size={14} className="mt-0.5 shrink-0 text-[#3fb950]"/> Your GitHub repositories, account, AI connection and other workspace mode stay unchanged.</p></div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-[#8b949e]">{workspaceClearing?"Clearing workspace…":canClearWorkspace?"Confirmation required":"Wait for current workspace operations to finish."}</span><button type="button" onClick={()=>void clearAllWorkspaceData()} disabled={!canClearWorkspace} className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-[#da3633]/60 bg-[#da3633]/10 px-4 text-sm font-medium text-[#ff7b72] transition hover:bg-[#da3633]/20 focus-visible:ring-2 focus-visible:ring-[#ff7b72] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto">{workspaceClearing?<LoaderCircle size={15} className="animate-spin"/>:<Trash2 size={15}/>} {workspaceClearing?"Clearing…":"Clear workspace data"}</button></div>
+            </section>
           </section>}
 
           <footer className="mt-10 flex flex-col gap-2 border-t border-[#30363d] py-5 text-xs text-[#8b949e] sm:flex-row sm:items-center sm:justify-between"><span>RepoPilot · Ghost-Machine</span><span className="inline-flex items-center gap-1.5"><BookOpen size={13} />{lastSynced ? "GitHub repositories synchronized" : "Waiting for repository import"}</span></footer>

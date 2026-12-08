@@ -107,3 +107,46 @@ textarea,
 .ai-talk-markdown pre {
   scrollbar-width: thin;
 }
+
+/* One width variable drives the desktop rail and content offset. Mobile uses an
+   independent drawer: it never changes the desktop preference or content width. */
+.workspace-sidebar {
+  width: min(288px, 88vw);
+  transform: translateX(-100%);
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 200ms ease, visibility 0s linear 200ms;
+}
+.workspace-sidebar[data-open="true"] {
+  transform: translateX(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition: transform 200ms ease, visibility 0s;
+}
+.workspace-main { padding-left: 0; }
+@media (min-width: 1024px) {
+  .workspace-sidebar,
+  .workspace-sidebar[data-open="true"] {
+    width: var(--sidebar-width);
+    transform: none;
+    visibility: visible;
+    pointer-events: auto;
+    transition: width 200ms ease;
+  }
+  .workspace-main {
+    padding-left: var(--sidebar-width);
+    transition: padding-left 200ms ease;
+  }
+  .workspace-sidebar[data-collapsed="true"] .workspace-sidebar-label { display: none; }
+  /* Keep icon positions anchored throughout the width animation instead of
+     recentering them in the still-expanding/collapsing rail. */
+  .workspace-sidebar-inner { overflow-x: hidden; }
+  .workspace-brand { padding-inline: 3px; }
+  .workspace-nav-item { padding-inline: 14px; }
+  .workspace-account { padding-inline: 7px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-sidebar, .workspace-sidebar[data-open="true"], .workspace-main {
+    transition: none;
+  }
+}
