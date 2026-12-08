@@ -13,7 +13,7 @@ RepoPilot helps developers understand the health of their repositories without m
 Key features include:
 
 - **GitHub Integration:** Connect your GitHub account and import repositories.
-- **Repository Assessment:** Evaluate repository health using available GitHub activity and workflow information.
+- **Repository Assessment:** A deterministic engineering health check using GitHub evidence; does not require an AI key or consume AI tokens.
 - **AI-Powered Summaries:** Generate understandable project overviews, identify risks and receive recommended next steps.
 - **Project Management:** Organize repositories by status, including In Progress, Needs Attention, Completed and On Hold.
 - **Actionable Insights:** Highlight failed workflows, maintenance concerns and other important signals.
@@ -41,6 +41,8 @@ I built RepoPilot using a modern web application stack:
 - **GitHub API and GraphQL API** for repository information, contributions, issues, pull requests and workflow activity.
 - **Personal AI provider APIs** for AI-powered repository analysis.
 - **Gemma 4 (31B)** as the model used for generating repository summaries in the demonstrated configuration.
+
+**Assess** checks dependency security alerts, latest sampled default-branch workflow results, deployment records, recognized test and documentation paths, architecture/configuration indicators, issues, PR review requests, activity, and releases. Results are marked Attention, Review, Observed, or Unknown with links and next steps. High/critical alerts, recent unsuccessful CI, or failed production deployments take precedence in the recommended status; open review/issue signals and recent activity follow. Archived repositories are suggested On hold. Completion is never inferred. Missing permissions or incomplete trees are not treated as passing checks. Applying a suggestion is optional, and assessment results are saved in the selected workspace. The check reads GitHub records and file paths, not source file contents, and never sends them to an AI provider or executes repository code.
 
 AI Summary collects default-branch file-tree evidence, up to eight eligible file excerpts, recent issues, pull requests, commits, workflow runs, releases, deployments and accessible Dependabot alerts. The report reviews ten engineering dimensions: requirements/SDLC, architecture, maintainability, testing, CI/CD, security, documentation, configuration/release management, progress/technical debt, and risks/next steps.
 

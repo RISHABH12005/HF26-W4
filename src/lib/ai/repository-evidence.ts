@@ -69,7 +69,7 @@ export async function collectEngineeringFileIndex(owner:string,repo:string,token
   const paths=files.map(f=>f.path).filter(p=>str(p,180)===p).slice(0,5000);
   return {id:num(meta.id),paths};
 }
-export async function collectEngineeringEvidence(owner:string,repo:string,token:string,depth:"portfolio"|"detail",fetcher:typeof fetch=fetch,question="",requestedPaths?:string[]):Promise<EngineeringEvidence> {
+export async function collectEngineeringEvidence(owner:string,repo:string,token:string,depth:"portfolio"|"detail",fetcher:typeof fetch=fetch,question="",requestedPaths?:string[],options:{includeFileSamples?:boolean}={}):Promise<EngineeringEvidence> {
   if(!validRepoName(owner,repo))throw new ProviderError(400,"Invalid repository owner or name.");
   const root="https://api.github.com/repos/"+encodeURIComponent(owner)+"/"+encodeURIComponent(repo);
   const get=(path:string,required=false)=>readGitHub(root+path,token,fetcher,required);
@@ -89,7 +89,7 @@ export async function collectEngineeringEvidence(owner:string,repo:string,token:
   const entries=list(obj(treeRaw).tree);
   const paths=(entries||[]).filter(f=>f.type==="blob"&&typeof f.path==="string"&&safePath(f.path)).map(f=>str(f.path,180));
   const pick=(check:(p:string)=>boolean)=>paths.filter(check).slice(0,detail?10:3);
-  const samples=chooseFileSamples(entries,depth,question,requestedPaths);
+  const samples=options.includeFileSamples===false?[]:chooseFileSamples(entries,depth,question,requestedPaths);
   const files:FileSample[]=[];
   // Fetch at most eight immutable blobs, with a small sample from each.
   await Promise.all(samples.map(async sample=>{
@@ -111,7 +111,7 @@ export async function collectEngineeringEvidence(owner:string,repo:string,token:
   files.sort((a,b)=>samples.findIndex(s=>str(s.path,180)===a.path)-samples.findIndex(s=>str(s.path,180)===b.path));
   const runs=list(obj(runsRaw).workflow_runs);
   const seen=new Set<string>();
-  const latest=(runs||[]).filter(r=>{const name=String(r.workflow_id||r.name);if(seen.has(name))return false;seen.add(name);return true;});
+  const latest=(runs||[]).filter(r=>r.head_branch===branch).sort((a,b)=>{const first=Date.parse(String(a.created_at||"")),second=Date.parse(String(b.created_at||""));return Number.isFinite(first)&&Number.isFinite(second)?second-first:0;}).filter(r=>{const name=String(r.workflow_id||r.name);if(seen.has(name))return false;seen.add(name);return true;});
   const deps=list(deployRaw);
   const deployments=deps===null?null:await Promise.all(deps.filter((d,i)=>deps.findIndex(other=>other.environment===d.environment)===i).slice(0,detail?3:1).map(async d=>{
     const id=num(d.id);const statuses=id?list(await get("/deployments/"+id+"/statuses?per_page=1")):null;
@@ -122,7 +122,8 @@ export async function collectEngineeringEvidence(owner:string,repo:string,token:
   if(question||requestedPaths!==undefined)limitations.push("Question-related file paths are ranked before general engineering samples; this is not a full-text search, and workflow job logs are not included.");
   if(!entries)limitations.push("File tree unavailable.");else if(obj(treeRaw).truncated===true)limitations.push("GitHub returned a truncated tree.");
   if(files.length<samples.length)limitations.push("Some selected file samples could not be read.");
-  if(!files.length)limitations.push("No eligible source or documentation sample was read.");
+  if(options.includeFileSamples===false)limitations.push("Health check inspects file paths and GitHub records, not source file contents.");
+  else if(!files.length)limitations.push("No eligible source or documentation sample was read.");
   if(alerts===null)limitations.push("Dependabot alerts unavailable (permissions, disabled or API error).");
   const optional=[["Issues",issuesRaw],["Pull requests",pullsRaw],["Workflow runs",runsRaw],["Commits",commitsRaw],["Releases",releasesRaw],["Deployments",deployRaw]] as const;
   for(const [label,value] of optional)if(value===null)limitations.push(label+" unavailable.");

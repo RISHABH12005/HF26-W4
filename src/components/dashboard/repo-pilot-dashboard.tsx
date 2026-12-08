@@ -11,6 +11,7 @@ import {
 import { deviceComplete, deviceOrganize, loadDeviceEngineeringEvidence, readDevice, readDeviceSettings, writeDevice, deviceKey, type DeviceSettings } from "@/lib/ai/device-ai";
 import { ANALYSIS_VERSION, PORTFOLIO_BATCH_SIZE, evidenceCoverage, summaryPrompt } from "@/lib/ai/engineering-analysis";
 import { attachChatEvidence, buildChatMessages, CHAT_QUESTION_LIMIT, retrievalQuestion, splitChatReply } from "@/lib/ai/chat-grounding";
+import { HEALTH_CHECK_VERSION, type CheckState } from "@/lib/engineering/health-check";
 import { normalizeOrganizationMode, resetOrganizationStatuses, type OrganizationMode } from "@/lib/workspace/organization-state";
 import { parseChatMarkdown } from "@/lib/ui/chat-markdown";
 import { PROVIDERS, type ConnectionStatus } from "@/lib/ai/provider-types";
@@ -20,7 +21,7 @@ import type { ProjectStatus, Repository, RepositoryImportResponse } from "@/type
 type AiRepositorySummary = { summary: string; model: string; generatedAt: string; source: string; analysisVersion?: string; limitations?: string[]; error?: string };
 type AiProjectSuggestion = { id: number; status: ProjectStatus; priority: number; reason: string; confidence?: string; coverage?: string; source?: "ai" | "evidence-only" };
 type AiOrganization = { projects: AiProjectSuggestion[]; model: string; generatedAt: string; analysisVersion?: string };
-type RepositoryAssessment = { status: ProjectStatus; confidence: string; assessedAt: string; evidence: Array<{ kind: string; detail: string; url?: string; observedAt?: string }>; limitations?: string[]; error?: string };
+type RepositoryAssessment = { status: ProjectStatus; confidence: string; assessedAt: string; evidence: Array<{ kind: string; detail: string; url?: string; observedAt?: string; label?: string; state?: CheckState; action?: string }>; limitations?: string[]; healthVersion?: string; repositoryId?: number; error?: string };
 const STATUS_OPTIONS: ProjectStatus[] = ["Not assessed", "Needs review", "In progress", "Needs attention", "Completed", "On hold"];
 const STATUS_STYLES: Record<ProjectStatus, string> = {
   "Not assessed": "border-[#6e7681]/60 bg-[#6e7681]/10 text-[#aab2bd]",
@@ -130,6 +131,45 @@ function relativeDate(value: string) {
   if (days < 30) return `${days} days ago`;
   if (days < 365) return `${Math.floor(days / 30)} months ago`;
   return `${Math.floor(days / 365)} years ago`;
+}
+
+const HEALTH_STYLES: Record<CheckState, {label:string; color:string}> = {
+  attention:{label:"Attention",color:"text-[#ff7b72] bg-[#da3633]/10 border-[#da3633]/35"},
+  review:{label:"Review",color:"text-[#e3b341] bg-[#d29922]/10 border-[#d29922]/35"},
+  observed:{label:"Observed",color:"text-[#79c0ff] bg-[#1f6feb]/10 border-[#1f6feb]/35"},
+  unknown:{label:"Unknown",color:"text-[#8b949e] bg-[#21262d] border-[#30363d]"},
+};
+
+function HealthAssessmentPanel({assessment,onApply,onDismiss,canApply}:{assessment:RepositoryAssessment;onApply:()=>void;onDismiss:()=>void;canApply:boolean}) {
+  const current=assessment.healthVersion===HEALTH_CHECK_VERSION;
+  const checks=assessment.evidence;
+  const counts={attention:checks.filter(c=>c.state==="attention").length,review:checks.filter(c=>c.state==="review").length,observed:checks.filter(c=>c.state==="observed").length,unknown:checks.filter(c=>c.state==="unknown").length};
+  const ordered=[...checks].sort((a,b)=>["attention","review","unknown","observed"].indexOf(a.state||"unknown")-["attention","review","unknown","observed"].indexOf(b.state||"unknown"));
+  return <section aria-label="Repository engineering health check" className="w-full rounded-lg border border-[#30363d] bg-[#010409] p-3 sm:p-4">
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0"><h3 className="flex items-center gap-2 text-sm font-semibold text-[#e6edf3]"><ShieldAlert size={15} className="text-[#79c0ff]"/> {current?"Engineering health check":"Repository assessment"}</h3><p className="mt-1 text-xs text-[#8b949e]">GitHub evidence · No AI · Checked {relativeDate(assessment.assessedAt)}</p></div>
+      <button type="button" aria-label="Dismiss assessment" title="Dismiss assessment" onClick={onDismiss} className="rounded-md p-1.5 text-[#8b949e] hover:bg-[#21262d] hover:text-[#e6edf3]"><X size={16}/></button>
+    </div>
+    {assessment.error?<p role="alert" className="mt-3 text-sm text-[#ff7b72]">{assessment.error}</p>:<>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#30363d] bg-[#0d1117] px-3 py-2.5">
+        <div><p className="text-xs text-[#8b949e]">Suggested project status</p><div className="mt-1 flex flex-wrap items-center gap-2"><StatusPill status={assessment.status}/><span className="text-xs text-[#8b949e]">{assessment.confidence} confidence</span></div></div>
+        <button type="button" disabled={!canApply||assessment.status==="Not assessed"} onClick={onApply} title="Save suggested status to manual organization" className="inline-flex min-h-8 items-center gap-1.5 rounded-md bg-[#238636] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#2ea043] disabled:cursor-not-allowed disabled:opacity-50"><Check size={13}/> Apply status</button>
+      </div>
+      {current?<div className="mt-3 flex flex-wrap gap-2 text-xs">{(Object.keys(counts) as CheckState[]).map(state=><span key={state} className={`rounded-md border px-2 py-1 ${HEALTH_STYLES[state].color}`}>{counts[state]} {HEALTH_STYLES[state].label.toLowerCase()}</span>)}</div>:<p className="mt-3 text-xs text-[#8b949e]">Previous assessment. Run Assess again for the expanded engineering checks.</p>}
+      {ordered.length>0&&<details className="mt-3 border-t border-[#21262d] pt-3" open={counts.attention>0||counts.review>0}>
+        <summary className="cursor-pointer text-xs font-semibold text-[#c9d1d9]">View {ordered.length} {current?"engineering checks":"evidence items"}</summary>
+        <div className="mt-2 grid gap-2 md:grid-cols-2">{ordered.map((check,index)=>{
+          const style=check.state?HEALTH_STYLES[check.state]:undefined;
+          return <article key={index} className="min-w-0 rounded-md border border-[#21262d] bg-[#0d1117] p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5"><h4 className="text-xs font-medium text-[#c9d1d9]">{check.label||check.kind.replaceAll("_"," ")}</h4>{style&&<span className={`rounded border px-1.5 py-0.5 text-[10px] ${style.color}`}>{style.label}</span>}</div>
+            <p className="mt-1 break-words text-xs leading-5 text-[#8b949e]">{check.url?<a href={check.url} target="_blank" rel="noreferrer" className="text-[#79c0ff] hover:underline">{check.detail}</a>:check.detail}</p>
+            {check.action&&<p className="mt-1 text-xs leading-5 text-[#c9d1d9]">{check.action}</p>}
+          </article>;
+        })}</div>
+      </details>}
+      {assessment.limitations?.length?<details className="mt-3 text-xs text-[#8b949e]"><summary className="cursor-pointer text-[#8b949e]">Scope & limitations</summary><ul className="mt-2 list-disc space-y-1 pl-4">{assessment.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul></details>:null}
+    </>}
+  </section>;
 }
 
 function StatusPill({ status }: { status: ProjectStatus }) {
@@ -797,12 +837,13 @@ export default function RepoPilotDashboard() {
 
   const assessRepository = async (repository: Repository) => {
     const [owner, name] = repository.fullName.split("/");
-    if (!owner || !name) return;
+    if (!owner || !name || !workspaceHydrated || assessingId !== null) return;
     setAssessingId(repository.id);
     try {
       const response = await fetch(`/api/repositories/assessment?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(name)}`, { cache: "no-store" });
       const result = (await response.json()) as RepositoryAssessment;
       if (!response.ok) throw new Error(result.error || "Could not assess repository.");
+      if(result.repositoryId!==repository.id)throw new Error("Repository identity changed. Sync GitHub and retry.");
       setAssessments((items) => ({ ...items, [repository.id]: result }));
     } catch (error) {
       setAssessments((items) => ({ ...items, [repository.id]: { status: "Not assessed", confidence: "low", assessedAt: new Date().toISOString(), evidence: [], error: error instanceof Error ? error.message : "Assessment failed." } }));
@@ -1209,13 +1250,13 @@ export default function RepoPilotDashboard() {
                     </div>
                     <div className="flex w-full flex-wrap items-center gap-2 border-t border-[#21262d] pt-2.5 sm:justify-end">
                       <button type="button" title="Generate a detailed engineering report from sampled repository evidence" aria-busy={summarizingId === repository.id} onClick={() => void summarizeRepository(repository)} disabled={summarizingId !== null} className="group inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#8957e5]/50 bg-[#8957e5]/10 px-3 text-xs font-medium text-[#d2a8ff] shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#a371f7] hover:bg-[#8957e5]/20 hover:shadow-[0_4px_16px_rgba(137,87,229,.16)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c4a1ff] active:translate-y-0 active:scale-[.97] disabled:cursor-wait disabled:opacity-50">{summarizingId === repository.id ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} className="transition-transform group-hover:rotate-12" />}{summarizingId === repository.id ? "Generating…" : "AI summary"}</button>
-                      <button type="button" title="Check repository activity and project health signals" aria-busy={assessingId === repository.id} onClick={() => void assessRepository(repository)} disabled={assessingId !== null} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#30363d] bg-[#161b22] px-3 text-xs font-medium text-[#c9d1d9] shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#8b949e] hover:bg-[#21262d] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] active:translate-y-0 active:scale-[.97] disabled:cursor-wait disabled:opacity-50">{assessingId === repository.id ? <LoaderCircle size={13} className="animate-spin" /> : <ShieldAlert size={13} />}{assessingId === repository.id ? "Assessing…" : "Assess"}</button>
+                      <button type="button" title="Check engineering health using GitHub evidence — no AI required" aria-busy={assessingId === repository.id} onClick={() => void assessRepository(repository)} disabled={assessingId !== null || !workspaceHydrated} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#30363d] bg-[#161b22] px-3 text-xs font-medium text-[#c9d1d9] shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:border-[#8b949e] hover:bg-[#21262d] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] active:translate-y-0 active:scale-[.97] disabled:cursor-wait disabled:opacity-50">{assessingId === repository.id ? <LoaderCircle size={13} className="animate-spin" /> : <ShieldAlert size={13} />}{assessingId === repository.id ? "Assessing…" : "Assess"}</button>
                       {organizationMode === "manual" ? <>
                         <StatusSelector status={repository.status} repositoryName={repository.fullName} onChange={(status) => updateStatus(repository.id, status)} />
                       </> : (() => { const suggestion = aiOrganization?.projects.find((item) => item.id === repository.id); return suggestion ? <button type="button" disabled={!workspaceHydrated||(suggestion.source==="evidence-only"&&suggestion.status==="Not assessed")} onClick={() => updateStatus(repository.id, suggestion.status)} title={`Apply suggestion: ${suggestion.status}`} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#238636]/50 bg-[#238636]/10 px-3 text-xs font-medium text-[#3fb950] transition hover:bg-[#238636]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3fb950] disabled:cursor-not-allowed disabled:opacity-50"><Check size={13}/> Apply suggestion</button> : <span className="text-xs text-[#8b949e]">No AI suggestion</span>; })()}
                     </div>
                     {organizationMode==="ai" && (()=>{const suggestion=aiOrganization?.projects.find(item=>item.id===repository.id);return suggestion?<div className="rounded-lg border border-[#8957e5]/30 bg-[#8957e5]/5 p-3 text-xs leading-5"><p className="font-medium text-[#d2a8ff]">{suggestion.source==="evidence-only"?"Evidence-only assessment":"AI recommendation"} {suggestion.confidence? "· "+suggestion.confidence+" confidence":""}</p><p className="mt-1 text-[#c9d1d9]">{suggestion.reason}</p>{suggestion.coverage&&<p className="mt-1 text-[#8b949e]">{suggestion.coverage}</p>}</div>:null;})()}
-                    {aiSummaries[repository.id] && <div className="mt-4 w-full rounded-lg border border-[#8957e5]/40 bg-[#161326] p-4 sm:p-5"><div className="flex items-center justify-between gap-2"><p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#d2a8ff]"><Sparkles size={13} /> {aiSummaries[repository.id].analysisVersion===ANALYSIS_VERSION?"Engineering analysis":"AI analysis"}</p><span className="text-xs text-[#8b949e]">{aiSummaries[repository.id].model}</span></div>{aiSummaries[repository.id].error ? <p className="mt-2 text-sm text-[#ff7b72]">{aiSummaries[repository.id].error}</p> : <><div className="mt-2"><MarkdownContent content={aiSummaries[repository.id].summary} /></div><p className="mt-3 text-xs text-[#8b949e]">Generated {relativeDate(aiSummaries[repository.id].generatedAt)} · {aiSummaries[repository.id].analysisVersion===ANALYSIS_VERSION?aiSummaries[repository.id].source:"Previous metadata-only analysis. Generate a new summary for engineering evidence."}</p>{aiSummaries[repository.id].limitations?.length ? <details className="mt-3 text-xs text-[#8b949e]"><summary className="cursor-pointer text-[#d2a8ff]">Evidence limitations</summary><ul className="mt-2 list-disc space-y-1 pl-4">{aiSummaries[repository.id].limitations?.map((item,index)=><li key={index}>{item}</li>)}</ul></details>:null}</>}</div>}{assessments[repository.id] && <div className="mt-3 w-full rounded-lg border border-[#30363d] bg-[#010409] p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold text-[#c9d1d9]">Evidence-based assessment · {assessments[repository.id].confidence} confidence</p><p className="text-xs text-[#8b949e]">Checked {relativeDate(assessments[repository.id].assessedAt)}</p></div>{assessments[repository.id].error ? <p className="mt-2 text-sm text-[#ff7b72]">{assessments[repository.id].error}</p> : <><p className="mt-2 text-sm">Suggested status: <span className="font-semibold">{assessments[repository.id].status}</span></p>{assessments[repository.id].evidence.length > 0 ? <ul className="mt-2 space-y-1.5">{assessments[repository.id].evidence.map((item, index) => <li key={index} className="text-xs leading-5 text-[#8b949e]">• {item.url ? <a className="text-[#58a6ff] hover:underline" href={item.url} target="_blank" rel="noreferrer">{item.detail}</a> : item.detail}</li>)}</ul> : <p className="mt-2 text-xs text-[#8b949e]">No evidence was returned. Keep this repository unassessed.</p>}<div className="mt-3 flex flex-wrap items-center gap-3"><button type="button" disabled={assessments[repository.id].status === "Not assessed"} onClick={() => applyAssessment(repository, assessments[repository.id])} className="rounded-md bg-[#238636] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#2ea043] disabled:cursor-not-allowed disabled:opacity-50">Apply suggestion</button><span className="text-xs text-[#8b949e]">Suggestions never change your status until applied.</span></div></>}</div>}
+                    {aiSummaries[repository.id] && <div className="mt-4 w-full rounded-lg border border-[#8957e5]/40 bg-[#161326] p-4 sm:p-5"><div className="flex items-center justify-between gap-2"><p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#d2a8ff]"><Sparkles size={13} /> {aiSummaries[repository.id].analysisVersion===ANALYSIS_VERSION?"Engineering analysis":"AI analysis"}</p><span className="text-xs text-[#8b949e]">{aiSummaries[repository.id].model}</span></div>{aiSummaries[repository.id].error ? <p className="mt-2 text-sm text-[#ff7b72]">{aiSummaries[repository.id].error}</p> : <><div className="mt-2"><MarkdownContent content={aiSummaries[repository.id].summary} /></div><p className="mt-3 text-xs text-[#8b949e]">Generated {relativeDate(aiSummaries[repository.id].generatedAt)} · {aiSummaries[repository.id].analysisVersion===ANALYSIS_VERSION?aiSummaries[repository.id].source:"Previous metadata-only analysis. Generate a new summary for engineering evidence."}</p>{aiSummaries[repository.id].limitations?.length ? <details className="mt-3 text-xs text-[#8b949e]"><summary className="cursor-pointer text-[#d2a8ff]">Evidence limitations</summary><ul className="mt-2 list-disc space-y-1 pl-4">{aiSummaries[repository.id].limitations?.map((item,index)=><li key={index}>{item}</li>)}</ul></details>:null}</>}</div>}{assessments[repository.id]&&<HealthAssessmentPanel assessment={assessments[repository.id]} canApply={workspaceHydrated} onApply={()=>applyAssessment(repository,assessments[repository.id])} onDismiss={()=>setAssessments(items=>{const next={...items};delete next[repository.id];return next;})}/>}
                   </div>
                 </article>)}
               </div>
