@@ -5,8 +5,8 @@ import { AlertTriangle, CheckCircle2, ChevronDown, Copy, Download, Laptop, Loade
 import { discoverLocalModels, testLocalModel, isLocalModel, type DeviceSettings, type LocalModel } from "@/lib/ai/device-ai";
 
 type OS = "windows" | "mac" | "linux";
-const button = "inline-flex items-center justify-center gap-2 rounded-md border border-[#30363d] px-3 py-2 text-sm font-medium text-[#c9d1d9] hover:bg-[#21262d] disabled:opacity-50";
-const primary = "inline-flex items-center justify-center gap-2 rounded-md border border-[#238636] bg-[#238636] px-3 py-2 text-sm font-semibold text-white hover:bg-[#2ea043] disabled:opacity-50";
+const button = "min-h-11 sm:min-h-0 max-w-full inline-flex items-center justify-center gap-2 rounded-md border border-[#30363d] px-3 py-2 text-sm font-medium text-[#c9d1d9] hover:bg-[#21262d] disabled:opacity-50";
+const primary = "min-h-11 sm:min-h-0 max-w-full inline-flex items-center justify-center gap-2 rounded-md border border-[#238636] bg-[#238636] px-3 py-2 text-sm font-semibold text-white hover:bg-[#2ea043] disabled:opacity-50";
 const field = "w-full rounded-md border border-[#30363d] bg-[#161b22] px-3 py-2.5 text-sm text-[#f0f6fc] focus:outline-none focus:ring-2 focus:ring-[#58a6ff]";
 const origin = "https://repopilot-9tal.onrender.com";
 const download = "ollama pull llama3.2";
@@ -74,7 +74,7 @@ export default function LocalAiSetup({device,busy,action,onDeviceChange,onMessag
   });
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#30363d] bg-[#161b22] p-3">
-      <div className="flex items-center gap-3"><span className={`rounded-lg p-2 ${connection==="connected"?"bg-[#238636]/20 text-[#3fb950]":connection==="failed"?"bg-[#da3633]/15 text-[#ff7b72]":"bg-[#1f6feb]/15 text-[#79c0ff]"}`}>{connection==="failed"?<WifiOff size={19}/>:<Wifi size={19}/>}</span><div><p className="text-sm font-semibold">{connection==="connected"?"Ollama is reachable":connection==="failed"?"Ollama not reachable":"Connect your computer"}</p><p className="text-xs text-[#8b949e]">{device.model?`Saved model: ${device.model}`:"No API key needed · runs on your device"}</p></div></div>
+      <div className="flex min-w-0 items-center gap-3"><span className={`shrink-0 rounded-lg p-2 ${connection==="connected"?"bg-[#238636]/20 text-[#3fb950]":connection==="failed"?"bg-[#da3633]/15 text-[#ff7b72]":"bg-[#1f6feb]/15 text-[#79c0ff]"}`}>{connection==="failed"?<WifiOff size={19}/>:<Wifi size={19}/>}</span><div className="min-w-0"><p className="text-sm font-semibold">{connection==="connected"?"Ollama is reachable":connection==="failed"?"Ollama not reachable":"Connect your computer"}</p><p className="text-xs text-[#8b949e]">{device.model?`Saved model: ${device.model}`:"No API key needed · runs on your device"}</p></div></div>
       <button type="button" className={button} disabled={!!busy} onClick={()=>void detect()}>{busy==="local-detect"?<LoaderCircle className="animate-spin" size={15}/>:<RefreshCw size={15}/>} {busy==="local-detect"?"Checking…":"Find installed models"}</button>
     </div>
     <div className="rounded-xl border border-[#30363d] p-4 space-y-3">
@@ -93,7 +93,7 @@ export default function LocalAiSetup({device,busy,action,onDeviceChange,onMessag
       <label className="block space-y-1.5 text-sm text-[#c9d1d9]">{models.length?"Or enter a model name manually":"Local model name"}<input className={field} value={model} onChange={e=>{setModel(e.target.value);setTested("");setTestError("");}} placeholder="e.g. llama3.2" maxLength={200} disabled={!!busy} spellCheck={false}/></label>
       {!!size && size >= 8e9 && <p className="flex items-start gap-2 rounded-md border border-[#d29922]/30 bg-[#d29922]/5 p-3 text-xs leading-5 text-[#e3b341]"><AlertTriangle size={16} className="mt-0.5 shrink-0"/><span><strong>Large model · {(size/1e9).toFixed(1)} GB on disk.</strong> Running it also needs available RAM or GPU memory for the model and its context. If it fails to load, try a smaller or quantized model.</span></p>}
       <button type="button" className={primary} disabled={!!busy || !isLocalModel(chosen)} onClick={()=>void test()}>{busy==="local-test"?<LoaderCircle size={16} className="animate-spin"/>:<CheckCircle2 size={16}/>} {busy==="local-test"?"Testing model (this may take a few minutes)…":"Test and use local model"}</button>
-      {tested===chosen&&tested&&<p role="status" className="flex items-center gap-2 text-sm text-[#3fb950]"><CheckCircle2 size={16}/> Short test passed. Selected for all AI features; larger requests may need more memory.</p>}
+      {tested===chosen&&tested&&<p role="status" className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-[#3fb950]"><CheckCircle2 size={16}/> Short test passed. Selected for all AI features; larger requests may need more memory.</p>}
       {testError&&<div className="min-w-0 space-y-3 rounded-lg border border-[#f85149]/30 bg-[#f85149]/5 p-3">
         <div role="alert" className="space-y-1"><p className="flex items-center gap-2 text-sm font-semibold text-[#ff7b72]"><AlertTriangle size={16} className="shrink-0"/> Model test failed</p><p className="break-words text-sm leading-6 text-[#ff7b72]">{testError}</p></div>
         <p className="text-xs leading-5 text-[#8b949e]">Open a second terminal on your computer and run the same model directly. If it fails there too, check the Ollama server terminal for the cause.</p>

@@ -150,3 +150,25 @@ textarea,
     transition: none;
   }
 }
+
+/* Keep the calendar's intentional horizontal scroll visible and isolated. */
+.graph-calendar {
+  scrollbar-width: thin;
+  scrollbar-color: #484f58 transparent;
+  overscroll-behavior-x: contain;
+}
+.graph-calendar::-webkit-scrollbar { display: block; height: 6px; }
+.graph-calendar::-webkit-scrollbar-thumb { background: #484f58; border-radius: 8px; }
+.workspace-main, .settings-content { overflow-wrap: anywhere; }
+@media (max-width: 639px) {
+  /* 16px input text avoids automatic zoom when the mobile keyboard opens. */
+  .workspace-main input:not([type="checkbox"]):not([type="radio"]),
+  .workspace-main textarea:not([readonly]),
+  .workspace-main select { font-size: 16px; }
+  .workspace-sidebar .workspace-nav-item { min-height: 48px; }
+  .settings-content button { min-height: 44px; }
+  .settings-content input, .settings-content select { min-width: 0; max-width: 100%; }
+  .settings-content label { min-width: 0; }
+  .ai-talk-panel header { padding-top: env(safe-area-inset-top, 0px); }
+  .workspace-sidebar-inner { padding-top: max(16px, env(safe-area-inset-top)); }
+}
