@@ -23,7 +23,7 @@ export type EngineeringEvidence = {
   limitations: string[];
 };
 export type EngineeringInput = {id:number; manualStatus:ProjectStatus; evidence:EngineeringEvidence|null};
-export type EngineeringSuggestion = {id:number; status:ProjectStatus; priority:number; reason:string; confidence:"high"|"medium"|"low"; coverage:string};
+export type EngineeringSuggestion = {id:number; status:ProjectStatus; priority:number; reason:string; confidence:"high"|"medium"|"low"; coverage:string; source?:"ai"|"evidence-only"};
 
 const statuses: ProjectStatus[] = ["Not assessed","Needs review","In progress","Needs attention","Completed","On hold"];
 export const isProjectStatus = (value:unknown):value is ProjectStatus => statuses.includes(value as ProjectStatus);
@@ -90,5 +90,32 @@ export function validateEngineeringSuggestions(raw:string, inputs:EngineeringInp
     const reason=observed?.reason ?? (status!==p.status?"Insufficient evidence to establish completion or suspension.":p.reason.trim().slice(0,350));
     const confidence=observed?.confidence ?? (input.evidence?.tree && input.evidence.files.length && input.evidence.workflows!==null?"medium":"low");
     return {id:input.id,status,priority:priorityByStatus[status],reason,confidence,coverage:evidenceCoverage(input.evidence)};
+  });
+}
+
+/** Recover only unusable model replies, never authentication, policy or quota errors. */
+export async function organizeEngineeringBatch(
+  inputs:EngineeringInput[],
+  complete:(prompt:string,maxTokens:number)=>Promise<string>,
+  isEmptyReply:(error:unknown)=>boolean,
+):Promise<EngineeringSuggestion[]> {
+  const accessible=inputs.filter(i=>i.evidence);
+  let suggestions:EngineeringSuggestion[]=[];
+  if(accessible.length){
+    for(const budget of [4096,8192]){
+      let raw:string;
+      try {raw=await complete(organizationPrompt(accessible),budget);}
+      catch(error){if(!isEmptyReply(error))throw error;continue;}
+      try {suggestions=validateEngineeringSuggestions(raw,accessible).map(p=>({...p,source:"ai"}));break;}
+      catch { /* Retry malformed or truncated JSON once. */ }
+    }
+  }
+  const byId=new Map(suggestions.map(p=>[p.id,p]));
+  return inputs.map(input=>{
+    const suggestion=byId.get(input.id);
+    if(suggestion)return suggestion;
+    const observed=observedStatus(input);
+    const status=observed?.status??"Not assessed";
+    return {id:input.id,status,priority:priorityByStatus[status],reason:observed?.reason??"Model returned no usable assessment; evidence does not establish a status.",confidence:observed?.confidence??"low",coverage:evidenceCoverage(input.evidence),source:"evidence-only"};
   });
 }

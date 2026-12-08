@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { normalizeOrganizationMode } from "@/lib/workspace/organization-state";
 import { randomUUID } from "node:crypto";
 import { clearAllWorkspaceAiChats, getWorkspaceSql } from "@/lib/workspace/database";
 import { openSession, SESSION_COOKIE } from "@/lib/auth/github-session";
@@ -41,7 +42,7 @@ function safeWorkspace(value: unknown) {
     if ((item.role !== "user" && item.role !== "assistant") || typeof item.content !== "string") return [];
     return [{ role: item.role, content: item.content.slice(0, 4000) }];
   }) : [];
-  return { statuses, aiChatMessages: messages };
+  return { statuses, aiChatMessages: messages, organizationMode: normalizeOrganizationMode(workspace.organizationMode) };
 }
 
 
@@ -91,7 +92,7 @@ export async function GET(request: NextRequest) {
     if (!row) return NextResponse.json({
       exists: false,
       aiUsage: EMPTY_USAGE, activity: [], aiSummaries: {}, aiOrganization: null,
-      assessments: {}, workspace: { statuses: {}, aiChatMessages: [] }, updatedAt: null,
+      assessments: {}, workspace: { statuses: {}, aiChatMessages: [], organizationMode: "manual" }, updatedAt: null,
     }, { headers: responseHeaders() });
 
     const organization = asRecord(row.ai_organization);
@@ -185,7 +186,7 @@ export async function DELETE(request: NextRequest) {
         ${session.login.toLowerCase()},
         ${JSON.stringify(EMPTY_USAGE)}::jsonb,
         '[]'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb,
-        '{"statuses":{},"aiChatMessages":[]}'::jsonb,
+        '{"statuses":{},"aiChatMessages":[],"organizationMode":"manual"}'::jsonb,
         now()
       )
       ON CONFLICT (github_login) DO UPDATE SET

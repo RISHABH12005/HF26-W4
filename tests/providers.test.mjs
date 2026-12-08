@@ -87,3 +87,13 @@ test("OpenRouter verifies the saved key after model authentication failure witho
     assert.deepEqual(calls,["https://openrouter.ai/api/v1/chat/completions","https://openrouter.ai/api/v1/key"]);
   }
 });
+
+test("reasoning-only responses are classified as empty; structured final text is accepted",async()=>{
+  const conn={githubId:1,provider:"openrouter",model:"test-model",apiKey};
+  for(const content of ["", "<think>reasoning only</think>","<think>unfinished"]){
+    await assert.rejects(complete(conn,message,{},async()=>response({choices:[{message:{content,reasoning:"private"}}]})),e=>e.category==="empty-reply");
+  }
+  const result=await complete(conn,message,{},async()=>response({choices:[{message:{content:[{type:"reasoning",text:"private"},{type:"text",text:"final"}]}}]}));
+  assert.equal(result.text,"final");
+  await assert.rejects(complete(conn,message,{},async()=>response({choices:[{finish_reason:"content_filter",message:{content:""}}]})),e=>e.category==="policy");
+});

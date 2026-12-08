@@ -141,10 +141,15 @@ export async function complete(connection: AiConnection, messages: Message[], op
     input = tokens(record(response.usageMetadata).promptTokenCount); output = tokens(record(response.usageMetadata).candidatesTokenCount);
   } else {
     response = await call(provider, apiKey, "/chat/completions", { model, messages, stream: false, ...(provider === "openai" ? { max_completion_tokens: max } : { max_tokens: max }) }, fetcher);
-    reply = text(record(record(array(response.choices)[0]).message).content);
+    const choice=record(array(response.choices)[0]);
+    if(choice.finish_reason==="content_filter") throw new ProviderError(403,"The provider blocked the reply under its content policy.",undefined,"policy");
+    const content=record(choice.message).content;
+    reply = text(content) || array(content).filter(part=>record(part).type==="text").map(part=>text(record(part).text)).filter(Boolean).join("\n");
     input = tokens(record(response.usage).prompt_tokens); output = tokens(record(response.usage).completion_tokens);
   }
-  if (!reply) throw new ProviderError(502, "The selected model did not return a text reply. Try a different model.");
+  // Some reasoning models return their trace inline rather than a final answer.
+  reply=reply.replace(/^<think>[\s\S]*?<\/think>\s*/i,"").trim();
+  if (!reply || /^<think>/i.test(reply)) throw new ProviderError(502, "The selected model did not return a text reply. Try a different model.",undefined,"empty-reply");
   return { text: reply.split(apiKey).join("[redacted]"), model, inputTokens: input, outputTokens: output };
 }
 export async function getQuota(provider: Provider, key: string, fetcher: typeof fetch = fetch): Promise<ProviderQuota[]> {

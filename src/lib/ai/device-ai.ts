@@ -1,6 +1,6 @@
 import type { Repository } from "../../types/github/repository.ts";
 import { rankChatPaths } from "./chat-grounding.ts";
-import { organizationPrompt, validateEngineeringSuggestions, type EngineeringEvidence, type EngineeringInput, type EngineeringSuggestion } from "./engineering-analysis.ts";
+import { organizeEngineeringBatch, type EngineeringEvidence, type EngineeringInput, type EngineeringSuggestion } from "./engineering-analysis.ts";
 import { isModel } from "./provider-types.ts";
 
 export type AiMode = "api" | "local";
@@ -87,7 +87,7 @@ export async function deviceComplete(model: string, messages: DeviceMessage[], j
   if (reasoningOnly || (!answer && data?.done_reason === "length")) {
     throw new LocalAnswerError("The local model stopped before producing a final answer (reasoning only or generation limit reached). Try a shorter prompt or a model with less reasoning.");
   }
-  if (!answer) throw new Error("Local model returned no text answer. Check Ollama or try another text model.");
+  if (!answer) throw new LocalAnswerError("Local model returned no text answer. Check Ollama or try another text model.");
   return answer;
 }
 /** A short connection test, with a bounded retry for thinking-only answers. */
@@ -146,13 +146,9 @@ export async function deviceOrganize(model:string,repos:Repository[],onProgress?
   for(let i=0;i<repos.length;i+=2){
     const batch=repos.slice(i,i+2);
     const inputs:EngineeringInput[]=await Promise.all(batch.map(async r=>({id:r.id,manualStatus:r.status,evidence:await loadDeviceEngineeringEvidence(r,"portfolio")})));
-    const accessible=inputs.filter(i=>i.evidence);
-    if(accessible.length){
-      const text=await deviceComplete(model,[{role:"user",content:organizationPrompt(accessible)}],true,fetch,{num_ctx:8192,num_predict:2048});
-      projects.push(...validateEngineeringSuggestions(text,accessible));
-    }
-    const missing=inputs.filter(i=>!i.evidence);
-    if(missing.length)projects.push(...validateEngineeringSuggestions(JSON.stringify({projects:missing.map(i=>({id:i.id,status:"Not assessed",priority:4,reason:"Unavailable evidence"}))}),missing));
+    projects.push(...await organizeEngineeringBatch(inputs,
+      (prompt,num_predict)=>deviceComplete(model,[{role:"user",content:prompt}],true,fetch,{num_ctx:16384,num_predict}),
+      error=>error instanceof LocalAnswerError));
     onProgress?.(Math.min(i+2,repos.length));
   }
   return projects;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {collectEngineeringEvidence,chooseFileSamples,redactEvidence} from "../src/lib/ai/repository-evidence.ts";
-import {ENGINEERING_DIMENSIONS,summaryPrompt,organizationPrompt,validateEngineeringSuggestions} from "../src/lib/ai/engineering-analysis.ts";
+import {ENGINEERING_DIMENSIONS,summaryPrompt,organizationPrompt,validateEngineeringSuggestions,organizeEngineeringBatch} from "../src/lib/ai/engineering-analysis.ts";
 
 const sha=i=>String(i).padStart(40,"0");
 const blob=(path,i,mode="100644")=>({path,sha:sha(i),mode,type:"blob",size:100});
@@ -61,4 +61,37 @@ test("organization enforces observed blockers and does not accept unsupported co
   assert.equal(classify(null).status,"Not assessed");
   assert.throws(()=>validateEngineeringSuggestions(model,[{id:2,manualStatus:"Not assessed",evidence}]),/invalid/);
   assert.throws(()=>validateEngineeringSuggestions('{"projects":[]}',[{id:1,manualStatus:"Not assessed",evidence}]),/every repository/);
+});
+
+test("organization retries empty and malformed answers with a larger budget",async()=>{
+  const {evidence}=await fakeEvidence();
+  const inputs=[{id:1,manualStatus:"Not assessed",evidence}];
+  const budgets=[];
+  const result=await organizeEngineeringBatch(inputs,async(prompt,budget)=>{
+    budgets.push(budget);
+    if(budgets.length===1)return "";
+    return JSON.stringify({projects:[{id:1,status:"In progress",priority:3,reason:"Sampled source"}]});
+  },()=>false);
+  assert.deepEqual(budgets,[4096,8192]);
+  assert.equal(result[0].source,"ai");
+  assert.equal(result[0].status,"In progress");
+});
+test("unusable replies fall back to labeled evidence only without guessing",async()=>{
+  const {evidence}=await fakeEvidence();
+  const inputs=[{id:1,manualStatus:"Not assessed",evidence:{...evidence,alerts:[{number:17,severity:"high",package:"minimatch"}]}},{id:2,manualStatus:"In progress",evidence:{...evidence,repository:{...evidence.repository,id:2}}},{id:3,manualStatus:"Completed",evidence:null}];
+  const empty=new Error("no answer");
+  let calls=0;
+  const result=await organizeEngineeringBatch(inputs,async()=>{calls++;throw empty;},error=>error===empty);
+  assert.equal(calls,2);
+  assert.deepEqual(result.map(p=>[p.id,p.status,p.source]),[[1,"Needs attention","evidence-only"],[2,"Not assessed","evidence-only"],[3,"Not assessed","evidence-only"]]);
+  assert.match(result[0].reason,/#17/);
+  assert.match(result[1].reason,/no usable assessment/);
+});
+test("provider authentication and policy failures never trigger retry or fallback",async()=>{
+  const {evidence}=await fakeEvidence();
+  for(const error of [new Error("401"),new Error("policy"),new Error("quota")]){
+    let calls=0;
+    await assert.rejects(organizeEngineeringBatch([{id:1,manualStatus:"Not assessed",evidence}],async()=>{calls++;throw error;},()=>false),e=>e===error);
+    assert.equal(calls,1);
+  }
 });

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAiConnection, runAi } from "@/lib/ai/connections";
 import { providerError, ProviderError, verifyProvider } from "@/lib/ai/provider-client";
-import { ANALYSIS_VERSION, PORTFOLIO_BATCH_SIZE, isProjectStatus, validRepoName, organizationPrompt, validateEngineeringSuggestions, type EngineeringInput, type EngineeringSuggestion } from "@/lib/ai/engineering-analysis";
+import { ANALYSIS_VERSION, PORTFOLIO_BATCH_SIZE, isProjectStatus, validRepoName, organizeEngineeringBatch, type EngineeringInput } from "@/lib/ai/engineering-analysis";
 import { collectEngineeringEvidence } from "@/lib/ai/repository-evidence";
 import { openSession, SESSION_COOKIE } from "@/lib/auth/github-session";
 import { incrementWorkspaceAiUsage } from "@/lib/workspace/database";
@@ -28,15 +28,9 @@ export async function POST(request:NextRequest) {
       if(evidence&&evidence.repository.id!==r.id)throw new ProviderError(400,"Repository identity changed. Sync GitHub and retry.");
       return {id:r.id,manualStatus:isProjectStatus(r.status)?r.status:"Not assessed",evidence};
     }));
-    const accessible=inputs.filter(i=>i.evidence);
-    const result=accessible.length?await runAi(connection,[{role:"user",content:organizationPrompt(accessible)}],{maxTokens:1800,json:true}):null;
-    const verified:EngineeringSuggestion[]=[];
-    try{
-      if(result)verified.push(...validateEngineeringSuggestions(result.text,accessible));
-      const missing=inputs.filter(i=>!i.evidence);
-      if(missing.length)verified.push(...validateEngineeringSuggestions(JSON.stringify({projects:missing.map(i=>({id:i.id,status:"Not assessed",priority:4,reason:"Unavailable evidence"}))}),missing));
-    }catch(error){throw new ProviderError(502,error instanceof Error?error.message:"Invalid engineering assessment.");}
-    const projects=inputs.map(i=>verified.find(p=>p.id===i.id)!);
+    const projects=await organizeEngineeringBatch(inputs,
+      async (prompt,maxTokens)=>(await runAi(connection,[{role:"user",content:prompt}],{maxTokens,json:true})).text,
+      error=>error instanceof ProviderError&&error.category==="empty-reply");
     const aiUsage=body.finalBatch!==false?await incrementWorkspaceAiUsage(session.login,"organization").catch(()=>undefined):undefined;
     return NextResponse.json({projects,model:connection.model,generatedAt:new Date().toISOString(),analysisVersion:ANALYSIS_VERSION,aiUsage},{headers:{"Cache-Control":"private, no-store"}});
   }catch(error){
