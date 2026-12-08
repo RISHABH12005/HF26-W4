@@ -25,7 +25,7 @@ export class ProviderError extends Error {
 export function providerError(error: unknown) {
   return error instanceof ProviderError ? error : new ProviderError(502, "The AI provider is unavailable. Try again.");
 }
-async function call(provider: Provider, key: string, path: string, body?: unknown, fetcher: typeof fetch = fetch): Promise<Json> {
+async function call(provider: Provider, key: string, path: string, body?: unknown, fetcher: typeof fetch = fetch, timeoutMs=90000): Promise<Json> {
   const auth: Record<string,string> = provider === "anthropic" ? { "x-api-key": key, "anthropic-version": "2023-06-01" }
     : provider === "gemini" ? { "x-goog-api-key": key } : { Authorization: `Bearer ${key}` };
   let response: Response;
@@ -34,7 +34,7 @@ async function call(provider: Provider, key: string, path: string, body?: unknow
       method: body === undefined ? "GET" : "POST",
       headers: { ...auth, Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(body === undefined ? 10000 : 90000),
+      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(body === undefined ? 10000 : timeoutMs),
     });
   } catch (error) {
     if (error instanceof Error && error.name === "TimeoutError") throw new ProviderError(504, "The AI provider took too long to respond. Try a shorter question or another model.");
@@ -119,16 +119,16 @@ export async function discoverModels(provider: Provider, key: string, fetcher: t
   });
   return [...new Map(models.map(m => [m.id, m])).values()].sort((a,b) => Number(b.billing === "Free model") - Number(a.billing === "Free model") || a.id.localeCompare(b.id)).slice(0,500);
 }
-export async function complete(connection: AiConnection, messages: Message[], options: { maxTokens?: number; json?: boolean } = {}, fetcher: typeof fetch = fetch): Promise<Completion> {
+export async function complete(connection: AiConnection, messages: Message[], options: { maxTokens?: number; json?: boolean; timeoutMs?: number } = {}, fetcher: typeof fetch = fetch): Promise<Completion> {
   const { provider, apiKey, model } = connection;
   if (!isModel(model) || model.includes(apiKey)) throw new ProviderError(400, "Select a valid verified model.");
   const max = options.maxTokens ?? 4096;
   let response: Json, reply = "", input: number | null = null, output: number | null = null;
   if (provider === "ollama") {
-    response = await call(provider, apiKey, "/chat", { model, messages, stream: false, ...(options.json ? { format: "json" } : {}), options: { num_predict: max } }, fetcher);
+    response = await call(provider, apiKey, "/chat", { model, messages, stream: false, ...(options.json ? { format: "json" } : {}), options: { num_predict: max } }, fetcher, options.timeoutMs);
     reply = text(record(response.message).content); input = tokens(response.prompt_eval_count); output = tokens(response.eval_count);
   } else if (provider === "anthropic") {
-    response = await call(provider, apiKey, "/messages", { model, max_tokens: max, system: messages.filter(m=>m.role==="system").map(m=>m.content).join("\n"), messages: messages.filter(m=>m.role!=="system") }, fetcher);
+    response = await call(provider, apiKey, "/messages", { model, max_tokens: max, system: messages.filter(m=>m.role==="system").map(m=>m.content).join("\n"), messages: messages.filter(m=>m.role!=="system") }, fetcher, options.timeoutMs);
     reply = array(response.content).map(v=>text(record(v).text)).filter(Boolean).join("\n");
     input = tokens(record(response.usage).input_tokens); output = tokens(record(response.usage).output_tokens);
   } else if (provider === "gemini") {
@@ -136,11 +136,11 @@ export async function complete(connection: AiConnection, messages: Message[], op
       ...(messages.some(m=>m.role==="system") ? { systemInstruction: { parts: [{ text: messages.filter(m=>m.role==="system").map(m=>m.content).join("\n") }] } } : {}),
       contents: messages.filter(m=>m.role!=="system").map(m=>({ role: m.role==="assistant" ? "model" : "user", parts: [{ text: m.content }] })),
       generationConfig: { maxOutputTokens: max, ...(options.json ? { responseMimeType: "application/json" } : {}) },
-    }, fetcher);
+    }, fetcher, options.timeoutMs);
     reply = array(record(array(response.candidates)[0]).content && record(record(array(response.candidates)[0]).content).parts).filter(v=>record(v).thought!==true).map(v=>text(record(v).text)).filter(Boolean).join("\n");
     input = tokens(record(response.usageMetadata).promptTokenCount); output = tokens(record(response.usageMetadata).candidatesTokenCount);
   } else {
-    response = await call(provider, apiKey, "/chat/completions", { model, messages, stream: false, ...(provider === "openai" ? { max_completion_tokens: max } : { max_tokens: max }) }, fetcher);
+    response = await call(provider, apiKey, "/chat/completions", { model, messages, stream: false, ...(provider === "openai" ? { max_completion_tokens: max } : { max_tokens: max }) }, fetcher, options.timeoutMs);
     const choice=record(array(response.choices)[0]);
     if(choice.finish_reason==="content_filter") throw new ProviderError(403,"The provider blocked the reply under its content policy.",undefined,"policy");
     const content=record(choice.message).content;

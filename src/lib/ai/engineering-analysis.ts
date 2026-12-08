@@ -1,7 +1,7 @@
 import type { ProjectStatus } from "../../types/github/repository.ts";
 
 export const ANALYSIS_VERSION = "engineering-v1";
-export const PORTFOLIO_BATCH_SIZE = 3;
+export const PORTFOLIO_BATCH_SIZE = 6;
 export const ENGINEERING_DIMENSIONS = [
   "Requirements and SDLC phase", "Architecture and technology stack", "Code quality and maintainability",
   "Testing and reliability", "CI/CD and deployment", "Dependency and application security",
@@ -98,11 +98,12 @@ export async function organizeEngineeringBatch(
   inputs:EngineeringInput[],
   complete:(prompt:string,maxTokens:number)=>Promise<string>,
   isEmptyReply:(error:unknown)=>boolean,
+  budgets:readonly number[]=[4096,8192],
 ):Promise<EngineeringSuggestion[]> {
   const accessible=inputs.filter(i=>i.evidence);
   let suggestions:EngineeringSuggestion[]=[];
   if(accessible.length){
-    for(const budget of [4096,8192]){
+    for(const budget of budgets){
       let raw:string;
       try {raw=await complete(organizationPrompt(accessible),budget);}
       catch(error){if(!isEmptyReply(error))throw error;continue;}

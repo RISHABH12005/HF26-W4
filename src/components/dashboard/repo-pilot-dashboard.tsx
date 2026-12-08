@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  AlertCircle, ArrowDown, ArrowLeft, BookOpen, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, Copy,
+  AlertCircle, BarChart3, ArrowDown, ArrowLeft, BookOpen, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, Copy,
   CircleDot, Clock3, ExternalLink, FolderGit2,
   GitBranch, Github, LayoutDashboard, ListTodo, LoaderCircle, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw,
   Search, Send, Settings2, ShieldAlert, Sparkles, Star, Trash2, X,
@@ -16,6 +16,9 @@ import { normalizeOrganizationMode, resetOrganizationStatuses, type Organization
 import { SIDEBAR_WIDTH, decodeSidebarPreference, encodeSidebarPreference, sidebarPreferenceKey } from "@/lib/ui/sidebar-preference";
 import { parseChatMarkdown } from "@/lib/ui/chat-markdown";
 import { PROVIDERS, type ConnectionStatus } from "@/lib/ai/provider-types";
+import GithubGraph from "@/components/dashboard/github-graph";
+import { portfolioSignature, restorePortfolio, runPortfolio, type PortfolioCheckpoint } from "@/lib/ai/portfolio-run";
+import type { EngineeringSuggestion } from "@/lib/ai/engineering-analysis";
 import OllamaKeySettings from "@/components/settings/ollama-key-settings";
 import type { ProjectStatus, Repository, RepositoryImportResponse } from "@/types/github/repository";
 
@@ -43,6 +46,7 @@ const STATUS_DOT_STYLES: Record<ProjectStatus, string> = {
 const navItems = [
   { label: "Dashboard", icon: LayoutDashboard, path:"/dashboard" },
   { label: "AI Talk", icon: Sparkles, path:"/ai-talk" },
+  { label: "Graph", icon: BarChart3, path:"/graph" },
   { label: "Settings", icon: Settings2, path:"/settings" },
 ];
 
@@ -532,7 +536,7 @@ export default function RepoPilotDashboard() {
     setWorkspaceSaveError("");
     try {
       if(local){
-        Object.keys(localStorage).filter(key=>key.startsWith(deviceKey(username,""))&&key!==deviceKey(username,"settings")).forEach(key=>localStorage.removeItem(key));
+        Object.keys(localStorage).filter(key=>key.startsWith(deviceKey(username,""))&&key!==deviceKey(username,"settings")&&key!==deviceKey(username,"organization-checkpoint:api")).forEach(key=>localStorage.removeItem(key));
       }else{
         await workspaceSaveQueue.current;
         const response=await fetch("/api/workspace",{method:"DELETE"});
@@ -543,6 +547,7 @@ export default function RepoPilotDashboard() {
           for(const kind of ["ai-usage","statuses","ai-organization"])localStorage.removeItem(`repopilot-${kind}:${username.toLowerCase()}`);
         }catch{/* Cloud reset has already succeeded. */}
       }
+      clearOrganizationCheckpoint();
       setRepositories(resetOrganizationStatuses);
       setAiOrganization(null);
       setOrganizationMode("manual");
@@ -570,6 +575,7 @@ export default function RepoPilotDashboard() {
       "Work board": "/work-board",
       "Priorities": "/priorities",
       "Activity history": "/activity",
+      "Graph": "/graph",
       "Settings": "/settings",
     };
     setMobileMenuOpen(false);
@@ -580,6 +586,7 @@ export default function RepoPilotDashboard() {
     const page = pathname === "/repositories" ? "Repositories"
       : pathname === "/work-board" ? "Work board"
       : pathname === "/priorities" ? "Priorities"
+      : pathname === "/graph" ? "Graph"
       : pathname === "/activity" ? "Activity history"
       : pathname === "/settings" ? "Settings"
       : pathname === "/ai-talk" ? "AI Talk" : "Dashboard";
@@ -680,44 +687,55 @@ export default function RepoPilotDashboard() {
     }
   }, []);
 
+  const checkpointKind = "organization-checkpoint:"+device.mode;
+  const clearOrganizationCheckpoint = () => {try {localStorage.removeItem(deviceKey(username,checkpointKind));}catch{}};
   const organizeAllRepositories = async () => {
     if (!repositories.length || organizing || !workspaceHydrated) return;
-    if (device.mode === "api" && !window.confirm("Analyze all "+repositories.length+" repositories? API mode sends sampled code, documentation and project activity (including private repositories) to your selected AI provider. Obvious credentials are redacted, but this is not a full secret scan. Local mode keeps inference on your device.")) return;
+    if (device.mode === "api" && !window.confirm("Analyze "+repositories.length+" repositories? API mode sends sampled code, documentation and project activity (including private repositories) to your selected AI provider. Obvious credentials are redacted, but this is not a full secret scan.")) return;
     setOrganizationProgress({done:0,total:repositories.length});
     setOrganizing(true);
     setOrganizationError("");
     try {
-      if (device.mode === "local") {
-        const projects=await deviceOrganize(device.model,repositories,done=>setOrganizationProgress({done,total:repositories.length}));
-        setAiOrganization({projects,model:device.model,generatedAt:new Date().toISOString(),analysisVersion:ANALYSIS_VERSION});setOrganizationMode("ai");setAiUsage(u=>({...u,total:u.total+1,organization:u.organization+1}));return;
+      const local=device.mode==="local";
+      let model=device.model;
+      let provider="local";
+      if(!local){
+        const response=await fetch("/api/settings/ai?status=1",{cache:"no-store",signal:AbortSignal.timeout(15000)});
+        const status=await response.json().catch(()=>null) as ConnectionStatus|null;
+        if(!response.ok||!status?.model||!status.provider)throw new Error("Check your selected AI model in Settings before organizing.");
+        model=status.model;provider=status.provider;
       }
-      const projects: AiProjectSuggestion[] = [];
-      let model = "";
-      // Keep requests within the server repository count limit.
-      for (let start=0; start<repositories.length; start+=PORTFOLIO_BATCH_SIZE) {
-        const response = await fetch("/api/ai/organize-repositories", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ repositories: repositories.slice(start,start+PORTFOLIO_BATCH_SIZE).map(({id,fullName,status})=>({id,fullName,status})), allowSourceAnalysis:true, finalBatch:start+PORTFOLIO_BATCH_SIZE>=repositories.length }),
+      const signature=portfolioSignature(repositories,provider+":"+model);
+      const checkpoint=readDevice<PortfolioCheckpoint|null>(username,checkpointKind,null);
+      const initial=restorePortfolio(checkpoint,signature,repositories);
+      const projects=await runPortfolio(repositories,local?2:PORTFOLIO_BATCH_SIZE,initial,async(batch,final)=>{
+        if(local)return deviceOrganize(model,batch);
+        const response=await fetch("/api/ai/organize-repositories",{
+          method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(95000),
+          body:JSON.stringify({repositories:batch.map(({id,fullName,status})=>({id,fullName,status})),allowSourceAnalysis:true,finalBatch:final,expectedModel:model,expectedProvider:provider}),
         });
-        const result = await response.json().catch(()=>({})) as AiOrganization & { error?: string; aiUsage?: typeof aiUsage };
-        if (!response.ok) throw new Error(result.error || "AI organization failed (HTTP "+response.status+").");
-        if (!Array.isArray(result.projects) || result.projects.length !== repositories.slice(start,start+PORTFOLIO_BATCH_SIZE).length) throw new Error("AI returned incomplete repository suggestions. Please retry.");
-        if(result.analysisVersion!==ANALYSIS_VERSION)throw new Error("The engineering analysis service is not up to date. Refresh and retry.");
-        if(model&&model!==result.model)throw new Error("The active model changed during organization. Retry with one model.");
-        projects.push(...result.projects); model=result.model;
+        const result=await response.json().catch(()=>({})) as AiOrganization & {error?:string;aiUsage?:typeof aiUsage};
+        if(!response.ok)throw new Error(result.error || ([502,503,504].includes(response.status)?"The server or AI provider interrupted this batch (HTTP "+response.status+").":"AI organization failed (HTTP "+response.status+")."));
+        if(result.analysisVersion!==ANALYSIS_VERSION||result.model!==model)throw new Error("The active analysis version or model changed. Retry.");
+        if(result.aiUsage)setAiUsage(result.aiUsage);
+        return result.projects as EngineeringSuggestion[];
+      },projects=>{
         setOrganizationProgress({done:projects.length,total:repositories.length});
-        if (result.aiUsage) setAiUsage(result.aiUsage);
-      }
+        try{writeDevice(username,checkpointKind,{signature,projects});}catch{}
+      });
       setAiOrganization({projects,model,generatedAt:new Date().toISOString(),analysisVersion:ANALYSIS_VERSION});
       setOrganizationMode("ai");
+      if(local)setAiUsage(u=>({...u,total:u.total+1,organization:u.organization+1}));
+      clearOrganizationCheckpoint();
     } catch (cause) {
-      setOrganizationError(cause instanceof Error ? cause.message : "AI organization failed.");
+      setOrganizationError(cause instanceof Error ? (cause.name==="TimeoutError"?"This batch timed out.":cause.message) : "AI organization failed.");
     } finally { setOrganizing(false); }
   };
 
   const resetOrganization = () => {
     if (organizing || !workspaceHydrated) return;
     if (!window.confirm("Reset organization in this workspace? All manual project statuses and AI recommendations will be cleared. Chats, summaries and assessments will be kept.")) return;
+    clearOrganizationCheckpoint();
     setRepositories(resetOrganizationStatuses);
     setAiOrganization(null);
     setOrganizationMode("manual");
@@ -1059,12 +1077,7 @@ export default function RepoPilotDashboard() {
               </button>;
             })}
           </nav>
-          <div className="mt-auto pt-5">
-            {githubUser&&<div className="workspace-account flex min-w-0 items-center gap-2 border-t border-[#30363d] px-2 pt-3">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#30363d] bg-[#161b22] text-[#8b949e]"><Github size={16}/></span>
-              <div className="workspace-sidebar-label min-w-0 flex-1"><p className="truncate text-xs font-medium text-[#c9d1d9]">@{githubUser.login}</p><p className="mt-0.5 flex items-center gap-1 text-[10px] text-[#3fb950]"><span className="h-1.5 w-1.5 rounded-full bg-[#3fb950]"/> Connected</p></div>
-            </div>}
-          </div>
+
         </div>
         <div className="hidden shrink-0 border-t border-[#30363d] p-3 lg:block">
           <button type="button" onClick={toggleSidebar} aria-label={sidebarCollapsed?"Expand sidebar":"Collapse sidebar"} aria-expanded={!sidebarCollapsed} aria-controls="workspace-sidebar" title={sidebarCollapsed?"Expand sidebar":"Collapse sidebar"} className="workspace-nav-item flex min-h-10 w-full items-center gap-3 rounded-lg px-3 text-sm text-[#8b949e] transition-colors hover:bg-[#21262d] hover:text-[#e6edf3] focus-visible:ring-2 focus-visible:ring-[#58a6ff]">
@@ -1198,7 +1211,7 @@ export default function RepoPilotDashboard() {
 
         <div className="mx-auto max-w-[1480px] px-4 py-6 sm:px-6 lg:px-8">
           <div className="flex flex-col gap-4 border-b border-[#30363d] pb-5 md:flex-row md:items-start md:justify-between">
-            <div className="flex min-w-0 items-start gap-3"><button ref={mobileMenuTriggerRef} type="button" onClick={() => setMobileMenuOpen(true)} aria-label="Open navigation menu" aria-controls="workspace-sidebar" aria-expanded={mobileMenuOpen} className="mt-0 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#30363d] bg-[#161b22] text-[#c9d1d9] transition hover:border-[#58a6ff] hover:bg-[#21262d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] lg:hidden"><Menu size={19}/></button><div className="min-w-0"><h1 className="mt-0 text-2xl font-semibold tracking-tight sm:text-[28px]">{activeNav === "Dashboard" ? "Dashboard" : activeNav === "Repositories" ? "Your repositories" : activeNav}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-[#8b949e]">{activeNav === "Overview" || activeNav === "Dashboard" ? "Review your repositories, assess project health, and decide what to work on next." : activeNav === "Repositories" ? "Browse, search, categorize, and update your GitHub repositories." : activeNav === "Work board" ? "Track projects currently in progress." : activeNav === "Priorities" ? "Focus on repositories that need attention first." : activeNav === "Activity history" ? "Review your recent workspace changes." : "Manage your GitHub account and workspace preferences."}</p></div></div>
+            <div className="flex min-w-0 items-start gap-3"><button ref={mobileMenuTriggerRef} type="button" onClick={() => setMobileMenuOpen(true)} aria-label="Open navigation menu" aria-controls="workspace-sidebar" aria-expanded={mobileMenuOpen} className="mt-0 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#30363d] bg-[#161b22] text-[#c9d1d9] transition hover:border-[#58a6ff] hover:bg-[#21262d] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#58a6ff] lg:hidden"><Menu size={19}/></button><div className="min-w-0"><h1 className="mt-0 text-2xl font-semibold tracking-tight sm:text-[28px]">{activeNav === "Dashboard" ? "Dashboard" : activeNav === "Repositories" ? "Your repositories" : activeNav}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-[#8b949e]">{activeNav === "Overview" || activeNav === "Dashboard" ? "Review your repositories, assess project health, and decide what to work on next." : activeNav === "Repositories" ? "Browse, search, categorize, and update your GitHub repositories." : activeNav === "Work board" ? "Track projects currently in progress." : activeNav === "Priorities" ? "Focus on repositories that need attention first." : activeNav === "Graph" ? "Explore your GitHub contributions, organizations and profile milestones." : activeNav === "Activity history" ? "Review your recent workspace changes." : "Manage your GitHub account and workspace preferences."}</p></div></div>
             
           </div>
 
@@ -1226,7 +1239,7 @@ export default function RepoPilotDashboard() {
 
           {isRepositoryPage && <section id="repositories" className="mt-7 scroll-mt-24">
             <div className="flex flex-col justify-between gap-3 border-b border-[#30363d] pb-4 sm:flex-row sm:items-center">
-              <div><h2 className="text-lg font-semibold">Repositories</h2><p className="mt-1 text-xs text-[#8b949e]">{githubUser ? "Authorized repositories for " : "Public repositories from "}<a className="text-[#58a6ff] hover:underline" href={`https://github.com/${username}?tab=repositories`} target="_blank" rel="noreferrer">@{username}</a>{lastSynced ? ` · synced ${lastSynced}` : ""}</p></div>
+              <h2 className="text-lg font-semibold">Repositories</h2>
             </div>
             <section aria-label="Project organization" className="mt-4 rounded-xl border border-[#30363d] bg-[#0d1117] p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1252,7 +1265,7 @@ export default function RepoPilotDashboard() {
                 <button type="button" onClick={applyAllAiSuggestions} disabled={organizing||!workspaceHydrated||!aiOrganization.projects.some(p=>p.source!=="evidence-only"||p.status!=="Not assessed")} title="Copy suggestions into manual statuses" className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-[#238636]/50 px-2.5 text-xs text-[#3fb950] hover:bg-[#238636]/10 disabled:opacity-50"><Check size={13}/> Apply all</button>
               </div>}
               {organizing&&<div role="status" className="mt-3 text-xs text-[#d2a8ff]"><div className="flex items-center gap-2"><LoaderCircle size={13} className="animate-spin"/> Assessing {organizationProgress.done} / {organizationProgress.total} repositories</div><progress aria-label="Repository assessment progress" value={organizationProgress.done} max={organizationProgress.total||1} className="mt-2 h-1.5 w-full accent-[#8957e5]"/></div>}
-              {organizationError&&<div role="alert" className="mt-3 rounded-md border border-[#da3633]/40 bg-[#da3633]/10 p-3"><p className="flex items-start gap-2 text-xs leading-5 text-[#ff7b72]"><AlertCircle size={15} className="mt-0.5 shrink-0"/><span>{organizationError}</span></p><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={()=>navigateTo("Settings")} className="rounded-md border border-[#30363d] px-2.5 py-1.5 text-xs text-[#79c0ff] hover:bg-[#21262d]">AI Settings</button><button type="button" disabled={organizing||!workspaceHydrated} onClick={()=>void organizeAllRepositories()} className="rounded-md border border-[#30363d] px-2.5 py-1.5 text-xs text-[#c9d1d9] hover:bg-[#21262d] disabled:opacity-50">Retry</button></div></div>}
+              {organizationError&&<div role="alert" className="mt-3 rounded-md border border-[#da3633]/40 bg-[#da3633]/10 p-3"><p className="flex items-start gap-2 text-xs leading-5 text-[#ff7b72]"><AlertCircle size={15} className="mt-0.5 shrink-0"/><span>{organizationError}{organizationProgress.done>0&&<> {organizationProgress.done} of {organizationProgress.total} assessed. Retry resumes if the repositories and model are unchanged.</>}</span></p><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={()=>navigateTo("Settings")} className="rounded-md border border-[#30363d] px-2.5 py-1.5 text-xs text-[#79c0ff] hover:bg-[#21262d]">AI Settings</button><button type="button" disabled={organizing||!workspaceHydrated} onClick={()=>void organizeAllRepositories()} className="rounded-md border border-[#30363d] px-2.5 py-1.5 text-xs text-[#c9d1d9] hover:bg-[#21262d] disabled:opacity-50">Retry</button></div></div>}
             </section>
             <div className="mt-3">
               <label className="flex min-h-10 w-full items-center gap-2 rounded-md border border-[#30363d] bg-[#010409] px-3 transition-colors focus-within:border-[#8957e5]/70 focus-within:ring-2 focus-within:ring-[#8957e5]/15"><Search size={16} className="shrink-0 text-[#8b949e]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a repository…" className="w-full bg-transparent text-sm outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0 placeholder:text-[#6e7681]" aria-label="Search repositories" />{query && <button onClick={() => setQuery("")} aria-label="Clear search" className="text-[#8b949e] hover:text-[#e6edf3]"><X size={14} /></button>}</label>
@@ -1291,6 +1304,8 @@ export default function RepoPilotDashboard() {
               </div>
             ) : <div className="mt-4 rounded-md border border-dashed border-[#30363d] px-6 py-14 text-center"><Search size={23} className="mx-auto text-[#6e7681]" /><h3 className="mt-3 font-semibold">{repositories.length ? "No matching repositories" : "No repositories imported yet"}</h3><p className="mt-1 text-sm text-[#8b949e]">{repositories.length ? "Try another search term or clear the status filter." : githubUser ? "No repositories were returned for this GitHub account." : "Sign in with GitHub above. RepoPilot will automatically load the repositories your account can access."}</p>{repositories.length > 0 && <button onClick={() => { setQuery(""); setFilter("All projects"); }} className="mt-4 rounded-md border border-[#30363d] px-3 py-1.5 text-sm hover:bg-[#21262d]">Clear filters</button>}</div>}
           </section>}
+
+          {pathname === "/graph" && <GithubGraph key={username} />}
 
           {isActivityPage && <section className="mt-7 rounded-lg border border-[#30363d] bg-[#0d1117] p-5">
             <h1 className="text-2xl font-semibold">Activity history</h1><p className="mt-2 text-sm text-[#8b949e]">Saved account-wide across sign-ins and devices.</p>

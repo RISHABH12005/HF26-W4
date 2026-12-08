@@ -70,7 +70,7 @@ export async function recordModelUsage(connection: AiConnection, result: Complet
       input_tokens = current.input_tokens + EXCLUDED.input_tokens, output_tokens = current.output_tokens + EXCLUDED.output_tokens,
       token_reports = current.token_reports + EXCLUDED.token_reports`;
 }
-export async function runAi(connection: AiConnection, messages: Message[], options?: { maxTokens?: number; json?: boolean }) {
+export async function runAi(connection: AiConnection, messages: Message[], options?: { maxTokens?: number; json?: boolean; timeoutMs?: number }) {
   const result = await complete(connection, messages, options);
   await recordModelUsage(connection, result).catch(() => console.warn("[ai-usage] Model usage recording failed"));
   return result;
