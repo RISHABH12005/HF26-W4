@@ -28,7 +28,7 @@ export function githubImageUrl(value:unknown,kind:"avatar"|"achievement"):string
    const u=new URL(value.startsWith("//")?"https:"+value:value.startsWith("/images/modules/profile/achievements/")?"https://github.githubassets.com"+value:value);
    if(u.protocol!=="https:"||u.username||u.password||u.port)return null;
    if(kind==="avatar" && (u.hostname==="avatars.githubusercontent.com" || /^avatars[0-9]+\.githubusercontent\.com$/.test(u.hostname)))return u.href;
-   if(kind==="achievement" && u.hostname==="github.githubassets.com" && /^\/images\/modules\/profile\/achievements\/[a-z0-9_-]+\.(?:png|webp|svg)$/i.test(u.pathname))return u.href;
+   if(kind==="achievement" && u.hostname==="github.githubassets.com" && /^\/images\/modules\/profile\/achievements\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(?:png|webp|svg)$/i.test(u.pathname))return u.href;
  }catch{}
  return null;
 }

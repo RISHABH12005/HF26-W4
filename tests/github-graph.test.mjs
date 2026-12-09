@@ -30,3 +30,8 @@ test("achievement images support lazy loading and retain official tier",()=>{
  assert.equal(badges.length,1);assert.equal(badges[0].tier,"bronze");
  assert.match(badges[0].imageUrl,/bronze/);
 });
+
+test("accepts official nested achievement badge paths, rejects external assets",()=>{
+ const badges=extractAchievements('<img src="https://github.githubassets.com/images/modules/profile/achievements/pull-shark/pull-shark-bronze.png" alt="Achievement: Pull Shark"><img src="https://github.githubassets.com/images/modules/profile/achievements/yolo/yolo-default.png" alt="Achievement: YOLO"><img src="https://evil.example/images/modules/profile/achievements/yolo/yolo-default.png" alt="Fake">');
+ assert.equal(badges.length,2);assert.equal(badges[0].tier,"bronze");assert.equal(badges[1].name,"YOLO");
+});
