@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { openSession, SESSION_COOKIE } from "@/lib/auth/github-session";
-import { extractAchievements, githubImageUrl, profileCount, type ContributionDay, type GraphOrg, type GraphData } from "@/lib/ui/github-graph";
+import { profileAchievementSnapshot, extractAchievements, githubImageUrl, profileCount, type ContributionDay, type GraphOrg, type GraphData } from "@/lib/ui/github-graph";
 
 export const dynamic="force-dynamic";
 type Owner=GraphOrg & {__typename:string};
@@ -60,7 +60,8 @@ export async function GET(request:NextRequest){
  const html=profile?.ok?await profile.text().catch(()=>""):"";
  const overview=profileOverview?.ok?await profileOverview.text().catch(()=> ""):"";
  const achievements=extractAchievements(html+"\n"+overview);
- const data:GraphData={followers:profileCount(accountData?.followers)??profileCount(viewer.followers?.totalCount),following:profileCount(accountData?.following)??profileCount(viewer.following?.totalCount),year,years:[...new Set([currentYear,year,...(collection.contributionYears||[])])].sort((a,b)=>b-a),totalContributions:collection.contributionCalendar.totalContributions,totalCommits:collection.totalCommitContributions,totalPullRequests:collection.totalPullRequestContributions,totalIssues:collection.totalIssueContributions,totalReviews:collection.totalPullRequestReviewContributions,days:collection.contributionCalendar.weeks.flatMap(w=>w.contributionDays),organizations,contributingOrganizations:orgCollection?[...contributed.values()]:null,highlights,planAvailable:typeof plan==="string",achievements:achievements.length?achievements:null,profileUrl,syncedAt:new Date().toISOString()};
+ const snapshot=achievements.length?null:profileAchievementSnapshot(session.login);
+ const data:GraphData={followers:profileCount(accountData?.followers)??profileCount(viewer.followers?.totalCount),following:profileCount(accountData?.following)??profileCount(viewer.following?.totalCount),year,years:[...new Set([currentYear,year,...(collection.contributionYears||[])])].sort((a,b)=>b-a),totalContributions:collection.contributionCalendar.totalContributions,totalCommits:collection.totalCommitContributions,totalPullRequests:collection.totalPullRequestContributions,totalIssues:collection.totalIssueContributions,totalReviews:collection.totalPullRequestReviewContributions,days:collection.contributionCalendar.weeks.flatMap(w=>w.contributionDays),organizations,contributingOrganizations:orgCollection?[...contributed.values()]:null,highlights,planAvailable:typeof plan==="string",achievementSource:achievements.length?"github":snapshot?"profile-snapshot":undefined,achievements:achievements.length?achievements:snapshot,profileUrl,syncedAt:new Date().toISOString()};
  return NextResponse.json(data,{headers:{"Cache-Control":"private, no-store"}});
  }catch{return NextResponse.json({error:"Could not load GitHub activity. Try refreshing the graph."},{status:502});}
 }

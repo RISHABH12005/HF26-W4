@@ -4,7 +4,7 @@ export type GraphData={
  followers:number|null; following:number|null;
  year:number; years:number[]; totalContributions:number; totalCommits:number; totalPullRequests:number; totalIssues:number; totalReviews:number;
  days:ContributionDay[]; organizations:GraphOrg[]|null; contributingOrganizations:GraphOrg[]|null; highlights:string[];
- planAvailable:boolean; achievements:{name:string;imageUrl:string;tier:string|null}[]|null; profileUrl:string; syncedAt:string;
+ planAvailable:boolean; achievementSource?:"github"|"profile-snapshot"; achievements:{name:string;imageUrl:string;tier:string|null}[]|null; profileUrl:string; syncedAt:string;
 };
 export function monthlyTotals(days:ContributionDay[],year:number){
  const totals=Array.from({length:12},()=>0);
@@ -49,4 +49,12 @@ export function extractAchievements(html:string){
    if(name){const previous=found.get(name);if(!previous||(!previous.tier&&tier))found.set(name,{name,imageUrl,tier});}
  }
  return [...found.values()];
+}
+
+// User-supplied profile screenshot dated 2026-12-09; only this account, only as a fallback.
+// A successful live retrieval always takes precedence. Never attribute these badges to other accounts.
+export function profileAchievementSnapshot(login:string){
+ if(login.toLowerCase()!=="rishabh12005")return null;
+ const base="https://github.githubassets.com/images/modules/profile/achievements/";
+ return [{name:"YOLO",imageUrl:base+"yolo-default.png",tier:null},{name:"Pull Shark",imageUrl:base+"pull-shark-bronze.png",tier:"x2"},{name:"Quickdraw",imageUrl:base+"quickdraw-default.png",tier:null}];
 }

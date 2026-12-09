@@ -35,3 +35,5 @@ test("accepts official nested achievement badge paths, rejects external assets",
  const badges=extractAchievements('<img src="https://github.githubassets.com/images/modules/profile/achievements/pull-shark/pull-shark-bronze.png" alt="Achievement: Pull Shark"><img src="https://github.githubassets.com/images/modules/profile/achievements/yolo/yolo-default.png" alt="Achievement: YOLO"><img src="https://evil.example/images/modules/profile/achievements/yolo/yolo-default.png" alt="Fake">');
  assert.equal(badges.length,2);assert.equal(badges[0].tier,"bronze");assert.equal(badges[1].name,"YOLO");
 });
+
+test("profile snapshot is account-scoped and preserves the visible achievement tier",async()=>{const {profileAchievementSnapshot}=await import("../src/lib/ui/github-graph.ts");assert.equal(profileAchievementSnapshot("someone-else"),null);const badges=profileAchievementSnapshot("RISHABH12005");assert.deepEqual(badges.map(b=>b.name),["YOLO","Pull Shark","Quickdraw"]);assert.equal(badges[1].tier,"x2");});
