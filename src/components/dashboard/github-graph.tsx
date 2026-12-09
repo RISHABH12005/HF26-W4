@@ -24,7 +24,7 @@ function GithubAsset({src,kind,label}:{src:unknown;kind:"avatar"|"achievement";l
  </span>;
 }
 function Organizations({items}:{items:GraphOrg[]|null}){
- return items===null?<p className="text-sm text-[#8b949e]">Organization data is unavailable with the current access.</p>:items.length?<div className="flex flex-wrap gap-2">{items.map(org=><a key={org.login} href={org.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-2.5 rounded-lg border border-[#30363d] bg-[#161b22] p-2 pr-3 text-sm text-[#c9d1d9] hover:border-[#58a6ff]"><GithubAsset src={org.avatarUrl} kind="avatar" label={org.login+" logo"}/><span className="min-w-0 break-all font-medium">{org.login}</span><ExternalLink size={12} className="shrink-0"/></a>)}</div>:<p className="text-sm text-[#8b949e]">No organizations returned for this section.</p>;
+ return items===null?<p className="text-sm text-[#8b949e]">Organization data is unavailable with the current access.</p>:items.length?<div className="flex flex-wrap gap-2">{items.map(org=><a key={org.login} href={org.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-2.5 rounded-lg border border-[#30363d] bg-[#161b22] p-2 pr-3 text-sm text-[#c9d1d9] hover:border-[#58a6ff]"><GithubAsset src={org.avatarUrl} kind="avatar" label={org.login+" logo"}/><span className="min-w-0 break-all font-medium">{org.login}</span></a>)}</div>:<p className="text-sm text-[#8b949e]">No organizations returned for this section.</p>;
 }
 export default function GithubGraph(){
  const current=new Date().getFullYear();
