@@ -7,6 +7,11 @@ import { openSession, SESSION_COOKIE } from "@/lib/auth/github-session";
 import { incrementWorkspaceAiUsage } from "@/lib/workspace/database";
 
 export const dynamic = "force-dynamic";
+// Only transient inference failures are eligible for smaller batches or evidence-only recovery.
+function transientInference(error: unknown) {
+  const failure=providerError(error);
+  return [502,504].includes(failure.status) && !failure.category || failure.category==="unavailable" && [502,503,504,500].includes(failure.upstreamStatus??failure.status);
+}
 type InputRepository={id:number;fullName:string;status?:string};
 export async function POST(request:NextRequest) {
   const session=openSession(request.cookies.get(SESSION_COOKIE)?.value);
@@ -34,7 +39,14 @@ export async function POST(request:NextRequest) {
     console.info("[ai-organize] Evidence ready",JSON.stringify({count:inputs.length,elapsedMs:Date.now()-started}));
     const projects=await organizeEngineeringBatch(inputs,
       async (prompt,maxTokens)=>(await runAi(connection,[{role:"user",content:prompt}],{maxTokens,json:true,timeoutMs:45000})).text,
-      error=>error instanceof ProviderError&&error.category==="empty-reply",[4096]);
+      error=>{
+        if(error instanceof ProviderError&&error.category==="empty-reply")return true;
+        if(inputs.length===1&&transientInference(error)){
+          console.warn("[ai-organize] Single repository inference unavailable; using evidence-only result",JSON.stringify({elapsedMs:Date.now()-started}));
+          return true;
+        }
+        return false;
+      },[4096]);
     stage="save";
     const aiUsage=body.finalBatch!==false?await incrementWorkspaceAiUsage(session.login,"organization").catch(()=>undefined):undefined;
     console.info("[ai-organize] Batch complete",JSON.stringify({count:projects.length,elapsedMs:Date.now()-started}));
@@ -42,6 +54,6 @@ export async function POST(request:NextRequest) {
   }catch(error){
     const failure=providerError(error);
     console.warn("[ai-organize] Request failed",JSON.stringify({stage,elapsedMs:Date.now()-started,status:failure.status,upstreamStatus:failure.upstreamStatus,category:failure.category,provider:connection.provider}));
-    return NextResponse.json({error:failure.message},{status:failure.status});
+    return NextResponse.json({error:failure.message,retrySmaller:stage==="inference"&&transientInference(error)},{status:failure.status});
   }
 }

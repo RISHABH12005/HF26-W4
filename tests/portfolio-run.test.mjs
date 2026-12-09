@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {portfolioSignature,restorePortfolio,runPortfolio} from "../src/lib/ai/portfolio-run.ts";
+import {portfolioSignature,restorePortfolio,runPortfolio,SmallerBatchError} from "../src/lib/ai/portfolio-run.ts";
 import {PORTFOLIO_BATCH_SIZE} from "../src/lib/ai/engineering-analysis.ts";
 const repos=Array.from({length:78},(_,i)=>({id:i+1,fullName:"owner/repo-"+i,status:"Not assessed",pushedAt:"2026-12-08"}));
 const result=batch=>batch.map(r=>({id:r.id,status:"In progress",reason:"Sampled evidence",priority:3,confidence:"medium",coverage:"sampled",source:"ai"}));
@@ -23,4 +23,22 @@ test("malformed or duplicate batch is rejected before checkpoint advances",async
  let done=0;
  await assert.rejects(runPortfolio(repos.slice(0,2),2,[],async()=>[result(repos)[0],result(repos)[0]],p=>done=p.length),/Incomplete/);
  assert.equal(done,0);
+});
+
+test("transient inference failure shrinks batch and finishes all 78 without duplicating successful work",async()=>{
+ const successes=[];const calls=[];const finals=[];const progress=[];
+ const projects=await runPortfolio(repos,6,result(repos.slice(0,18)),async(batch,final)=>{
+  calls.push(batch.length);
+  if(batch.length>2)throw new SmallerBatchError("Inference timeout");
+  successes.push(...batch.map(r=>r.id));if(final)finals.push(batch[0].id);
+  return result(batch);
+ },p=>progress.push(p.length));
+ assert.deepEqual(calls.slice(0,3),[6,3,1]);
+ assert.equal(projects.length,78);assert.equal(new Set(successes).size,60);
+ assert.equal(successes.length,60);assert.deepEqual(finals,[78]);assert.equal(progress.at(-1),78);
+});
+test("persistent single-repo transport failure stops and preserves checkpoint",async()=>{
+ let done=0;
+ await assert.rejects(runPortfolio(repos,6,result(repos.slice(0,18)),async()=>{throw new SmallerBatchError("Network unavailable");},p=>done=p.length),/Network unavailable/);
+ assert.equal(done,18);
 });

@@ -17,7 +17,7 @@ import { SIDEBAR_WIDTH } from "@/lib/ui/sidebar-preference";
 import { parseChatMarkdown } from "@/lib/ui/chat-markdown";
 import { PROVIDERS, type ConnectionStatus } from "@/lib/ai/provider-types";
 import GithubGraph from "@/components/dashboard/github-graph";
-import { portfolioSignature, restorePortfolio, runPortfolio, type PortfolioCheckpoint } from "@/lib/ai/portfolio-run";
+import { portfolioSignature, restorePortfolio, runPortfolio, SmallerBatchError, type PortfolioCheckpoint } from "@/lib/ai/portfolio-run";
 import type { EngineeringSuggestion } from "@/lib/ai/engineering-analysis";
 import OllamaKeySettings from "@/components/settings/ollama-key-settings";
 import type { ProjectStatus, Repository, RepositoryImportResponse } from "@/types/github/repository";
@@ -712,9 +712,16 @@ export default function RepoPilotDashboard() {
         const response=await fetch("/api/ai/organize-repositories",{
           method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(95000),
           body:JSON.stringify({repositories:batch.map(({id,fullName,status})=>({id,fullName,status})),allowSourceAnalysis:true,finalBatch:final,expectedModel:model,expectedProvider:provider}),
+        }).catch(error=>{
+          if(error instanceof Error&&(error.name==="TimeoutError"||error.name==="TypeError"))throw new SmallerBatchError("Batch connection interrupted. Trying smaller requests.");
+          throw error;
         });
-        const result=await response.json().catch(()=>({})) as AiOrganization & {error?:string;aiUsage?:typeof aiUsage};
-        if(!response.ok)throw new Error(result.error || ([502,503,504].includes(response.status)?"The server or AI provider interrupted this batch (HTTP "+response.status+").":"AI organization failed (HTTP "+response.status+")."));
+        const result=await response.json().catch(()=>({})) as AiOrganization & {error?:string;retrySmaller?:boolean;aiUsage?:typeof aiUsage};
+        if(!response.ok){
+          const message=result.error||"AI organization failed (HTTP "+response.status+").";
+          if(result.retrySmaller===true||(!result.error&&[502,503,504].includes(response.status)))throw new SmallerBatchError(message);
+          throw new Error(message);
+        }
         if(result.analysisVersion!==ANALYSIS_VERSION||result.model!==model)throw new Error("The active analysis version or model changed. Retry.");
         if(result.aiUsage)setAiUsage(result.aiUsage);
         return result.projects as EngineeringSuggestion[];
