@@ -25,7 +25,7 @@ export function contributionWeeks(days:ContributionDay[],year:number){
 export function githubImageUrl(value:unknown,kind:"avatar"|"achievement"):string|null{
  if(typeof value!=="string")return null;
  try{
-   const u=new URL(value.startsWith("//")?"https:"+value:value);
+   const u=new URL(value.startsWith("//")?"https:"+value:value.startsWith("/images/modules/profile/achievements/")?"https://github.githubassets.com"+value:value);
    if(u.protocol!=="https:"||u.username||u.password||u.port)return null;
    if(kind==="avatar" && (u.hostname==="avatars.githubusercontent.com" || /^avatars[0-9]+\.githubusercontent\.com$/.test(u.hostname)))return u.href;
    if(kind==="achievement" && u.hostname==="github.githubassets.com" && /^\/images\/modules\/profile\/achievements\/[a-z0-9_-]+\.(?:png|webp|svg)$/i.test(u.pathname))return u.href;
@@ -39,11 +39,13 @@ export function extractAchievements(html:string){
  const found=new Map<string,{name:string;imageUrl:string;tier:string|null}>();
  for(const image of html.match(/<img\b[^>]*>/gi)||[]){
    const attr=(name:string)=>image.match(new RegExp("\\s"+name+"=[\"']([^\"']+)[\"']","i"))?.[1];
-   const src=attr("src"),lazySrc=attr("data-src"),alt=attr("alt");
+   const src=attr("src"),lazySrc=attr("data-src"),alt=attr("alt")||attr("aria-label")||attr("title");
    const imageUrl=githubImageUrl(src,"achievement")??githubImageUrl(lazySrc,"achievement");
-   if(!imageUrl||!alt)continue;
-   const tier=alt.match(/\b(?:level\s+\d+|x\d+)$/i)?.[0]??new URL(imageUrl).pathname.match(/-(bronze|silver|gold)\.[a-z]+$/i)?.[1]??null;
-   const name=alt.replace(/^Achievement:\s*/i,"").replace(/\s+(?:level\s+\d+|x\d+)$/i,"").trim();
+   if(!imageUrl)continue;
+   const inferred=new URL(imageUrl).pathname.split("/").pop()?.replace(/-(default|bronze|silver|gold)\.[a-z]+$/i,"").replace(/\.[a-z]+$/i,"").split("-").map(x=>x.charAt(0).toUpperCase()+x.slice(1)).join(" ");
+   const label=alt?.trim()||inferred||"";
+   const tier=label.match(/\b(?:level\s+\d+|x\d+)$/i)?.[0]??new URL(imageUrl).pathname.match(/-(bronze|silver|gold)\.[a-z]+$/i)?.[1]??null;
+   const name=label.replace(/^Achievement:\s*/i,"").replace(/\s+(?:level\s+\d+|x\d+)$/i,"").trim();
    if(name){const previous=found.get(name);if(!previous||(!previous.tier&&tier))found.set(name,{name,imageUrl,tier});}
  }
  return [...found.values()];

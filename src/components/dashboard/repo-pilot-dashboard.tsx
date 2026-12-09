@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   AlertCircle, BarChart3, ArrowDown, ArrowLeft, BookOpen, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, Copy,
   CircleDot, Clock3, ExternalLink, FolderGit2,
-  GitBranch, Github, LayoutDashboard, ListTodo, LoaderCircle, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw,
+  GitBranch, Github, LayoutDashboard, ListTodo, LoaderCircle, LogOut, Menu, Plus, RefreshCw,
   Search, Send, Settings2, ShieldAlert, Sparkles, Star, Trash2, X,
 } from "lucide-react";
 import { deviceComplete, deviceOrganize, loadDeviceEngineeringEvidence, readDevice, readDeviceSettings, writeDevice, deviceKey, type DeviceSettings } from "@/lib/ai/device-ai";
@@ -13,7 +13,7 @@ import { ANALYSIS_VERSION, PORTFOLIO_BATCH_SIZE, evidenceCoverage, summaryPrompt
 import { attachChatEvidence, buildChatMessages, CHAT_QUESTION_LIMIT, retrievalQuestion, splitChatReply } from "@/lib/ai/chat-grounding";
 import { HEALTH_CHECK_VERSION, type CheckState } from "@/lib/engineering/health-check";
 import { normalizeOrganizationMode, resetOrganizationStatuses, type OrganizationMode } from "@/lib/workspace/organization-state";
-import { SIDEBAR_WIDTH, decodeSidebarPreference, encodeSidebarPreference, sidebarPreferenceKey } from "@/lib/ui/sidebar-preference";
+import { SIDEBAR_WIDTH } from "@/lib/ui/sidebar-preference";
 import { parseChatMarkdown } from "@/lib/ui/chat-markdown";
 import { PROVIDERS, type ConnectionStatus } from "@/lib/ai/provider-types";
 import GithubGraph from "@/components/dashboard/github-graph";
@@ -330,6 +330,7 @@ export default function RepoPilotDashboard() {
   const [organizationProgress, setOrganizationProgress] = useState({done:0,total:0});
   const [organizationError, setOrganizationError] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  useEffect(()=>{const mq=window.matchMedia("(min-width: 1024px) and (max-width: 1399px)");const sync=()=>setSidebarCollapsed(mq.matches);sync();mq.addEventListener("change",sync);return()=>mq.removeEventListener("change",sync);},[]);
   const sidebarWidth=sidebarCollapsed?SIDEBAR_WIDTH.collapsed:SIDEBAR_WIDTH.expanded;
   const mobileMenuTriggerRef=useRef<HTMLButtonElement>(null);
   const mobileMenuCloseRef=useRef<HTMLButtonElement>(null);
@@ -337,8 +338,6 @@ export default function RepoPilotDashboard() {
   const sidebarAccount=(githubUser?.login||username).toLowerCase();
   useLayoutEffect(()=>{
     if(!sidebarAccount)return;
-    try {setSidebarCollapsed(decodeSidebarPreference(localStorage.getItem(sidebarPreferenceKey(sidebarAccount))));}
-    catch {setSidebarCollapsed(false);}
     try {setAiSidebarOpen(localStorage.getItem(`repopilot-ai-sidebar:${sidebarAccount.toLowerCase()}`)==="true");}
     catch {setAiSidebarOpen(false);}
   },[sidebarAccount]);
@@ -1000,13 +999,6 @@ export default function RepoPilotDashboard() {
     return () => window.clearInterval(interval);
   }, [githubUser, importRepositories]);
 
-  const toggleSidebar = () => {
-    const collapsed=!sidebarCollapsed;
-    setSidebarCollapsed(collapsed);
-    if(!sidebarAccount)return;
-    try {localStorage.setItem(sidebarPreferenceKey(sidebarAccount),encodeSidebarPreference(collapsed));}
-    catch { /* Preference remains usable in memory. */ }
-  };
   const closeMobileMenu = () => {
     setMobileMenuOpen(false);
     requestAnimationFrame(()=>mobileMenuTriggerRef.current?.focus());
@@ -1078,11 +1070,6 @@ export default function RepoPilotDashboard() {
             })}
           </nav>
 
-        </div>
-        <div className="hidden shrink-0 border-t border-[#30363d] p-3 lg:block">
-          <button type="button" onClick={toggleSidebar} aria-label={sidebarCollapsed?"Expand sidebar":"Collapse sidebar"} aria-expanded={!sidebarCollapsed} aria-controls="workspace-sidebar" title={sidebarCollapsed?"Expand sidebar":"Collapse sidebar"} className="workspace-nav-item flex min-h-10 w-full items-center gap-3 rounded-lg px-3 text-sm text-[#8b949e] transition-colors hover:bg-[#21262d] hover:text-[#e6edf3] focus-visible:ring-2 focus-visible:ring-[#58a6ff]">
-            {sidebarCollapsed?<PanelLeftOpen size={18} className="shrink-0"/>:<PanelLeftClose size={18} className="shrink-0"/>}<span className="workspace-sidebar-label truncate">Collapse sidebar</span>
-          </button>
         </div>
       </aside>
 

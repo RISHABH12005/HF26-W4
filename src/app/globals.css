@@ -172,3 +172,6 @@ textarea,
   .ai-talk-panel header { padding-top: env(safe-area-inset-top, 0px); }
   .workspace-sidebar-inner { padding-top: max(16px, env(safe-area-inset-top)); }
 }
+
+.graph-months { margin-left: 36px; gap: 3px; }
+.graph-calendar { max-width:100%; }
