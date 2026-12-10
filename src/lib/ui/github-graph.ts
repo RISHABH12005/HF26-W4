@@ -3,7 +3,7 @@ export type GraphOrg={login:string;name:string;url:string;avatarUrl?:string};
 export type GraphData={
  followers:number|null; following:number|null;
  year:number; years:number[]; totalContributions:number; totalCommits:number; totalPullRequests:number; totalIssues:number; totalReviews:number;
- days:ContributionDay[]; organizations:GraphOrg[]|null; contributingOrganizations:GraphOrg[]|null; highlights:string[];
+ days:ContributionDay[]; organizations:GraphOrg[]|null; organizationAccess?:"unknown"|"granted"|"restricted"; contributingOrganizations:GraphOrg[]|null; highlights:string[];
  planAvailable:boolean; achievementSource?:"github"|"profile-snapshot"; achievements:{name:string;imageUrl:string;tier:string|null}[]|null; profileUrl:string; syncedAt:string;
 };
 export function monthlyTotals(days:ContributionDay[],year:number){
@@ -57,4 +57,21 @@ export function profileAchievementSnapshot(login:string){
  if(login.toLowerCase()!=="rishabh12005")return null;
  const base="https://github.githubassets.com/images/modules/profile/achievements/";
  return [{name:"YOLO",imageUrl:base+"yolo-default.png",tier:null},{name:"Pull Shark",imageUrl:base+"pull-shark-bronze.png",tier:"x2"},{name:"Quickdraw",imageUrl:base+"quickdraw-default.png",tier:null}];
+}
+
+/** Only authenticated membership endpoints establish membership, not contributions. */
+export function mergeMembershipOrganizations(members:unknown,orgs:unknown):GraphOrg[]|null {
+ if(!Array.isArray(members)&&!Array.isArray(orgs))return null;
+ const result=new Map<string,GraphOrg>();
+ const rows=[...(Array.isArray(members)?members.filter(row=>row?.state==="active").map(row=>row.organization):[]),...(Array.isArray(orgs)?orgs:[])];
+ for(const org of rows){
+  if(typeof org?.login!=="string"||!/^[a-zA-Z0-9-]{1,39}$/.test(org.login))continue;
+  result.set(org.login.toLowerCase(),{login:org.login,name:org.login,url:"https://github.com/"+encodeURIComponent(org.login),avatarUrl:githubImageUrl(org.avatar_url,"avatar")??undefined});
+ }
+ return [...result.values()].sort((a,b)=>a.login.localeCompare(b.login));
+}
+export function languageDistribution(repositories:readonly {language?:string|null}[]){
+ const counts=new Map<string,number>();
+ for(const repo of repositories){const raw=repo.language?.trim();const name=!raw||raw==="Not specified"?"Not specified":raw;counts.set(name,(counts.get(name)??0)+1);}
+ return [...counts].map(([name,count])=>({name,count,percentage:repositories.length?100*count/repositories.length:0})).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));
 }

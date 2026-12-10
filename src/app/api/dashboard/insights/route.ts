@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { openSession, SESSION_COOKIE } from "@/lib/auth/github-session";
-import { profileAchievementSnapshot, extractAchievements, githubImageUrl, profileCount, type ContributionDay, type GraphOrg, type GraphData } from "@/lib/ui/github-graph";
+import { profileAchievementSnapshot, mergeMembershipOrganizations, extractAchievements, githubImageUrl, profileCount, type ContributionDay, type GraphOrg, type GraphData } from "@/lib/ui/github-graph";
 
 export const dynamic="force-dynamic";
 type Owner=GraphOrg & {__typename:string};
@@ -32,20 +32,25 @@ export async function GET(request:NextRequest){
  const variables={from:new Date(Date.UTC(year,0,1)).toISOString(),to:(year===currentYear?now:new Date(Date.UTC(year,11,31,23,59,59))).toISOString()};
  const profileUrl="https://github.com/"+encodeURIComponent(session.login);
  const publicProfile=(url:string)=>fetch(url,{headers:{"User-Agent":"RepoPilot",Accept:"text/html"},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10000)}).catch(()=>null);
- const [graph,members,profile,account,orgGraph,profileOverview]=await Promise.all([
+ const [graph,members,profile,account,orgGraph,profileOverview,userOrgs]=await Promise.all([
  fetch("https://api.github.com/graphql",{...opts,method:"POST",body:JSON.stringify({query,variables})}),
  fetch("https://api.github.com/user/memberships/orgs?state=active&per_page=100",opts).catch(()=>null),
  publicProfile(profileUrl+"?tab=achievements"),
  fetch("https://api.github.com/user",opts).catch(()=>null),
  fetch("https://api.github.com/graphql",{...opts,method:"POST",body:JSON.stringify({query:orgQuery,variables})}).catch(()=>null),
  publicProfile(profileUrl),
+ fetch("https://api.github.com/user/orgs?per_page=100",opts).catch(()=>null),
  ]);
  if(!graph.ok)return NextResponse.json({error:graph.status===401?"GitHub authorization expired. Sign in again.":"GitHub analytics are temporarily unavailable."},{status:graph.status===401?401:502});
  const result=await graph.json() as {data?:{viewer?:Viewer};errors?:unknown[]};
  const viewer=result.data?.viewer,collection=viewer?.contributionsCollection;
  if(!viewer||!collection?.contributionCalendar)return NextResponse.json({error:"GitHub did not return contribution history."},{status:502});
  const memberRows=members?.ok?await members.json().catch(()=>null):null;
- const organizations:GraphOrg[]|null=Array.isArray(memberRows)?memberRows.flatMap(row=>{const org=row.organization;return org?.login?[{login:org.login,name:org.login,url:"https://github.com/"+encodeURIComponent(org.login),avatarUrl:githubImageUrl(org.avatar_url,"avatar")??undefined}]:[]}):null;
+ const orgRows=userOrgs?.ok?await userOrgs.json().catch(()=>null):null;
+ const organizations=mergeMembershipOrganizations(memberRows,orgRows);
+ const scopeHeader=members?.headers.get("x-oauth-scopes")??userOrgs?.headers.get("x-oauth-scopes");
+ const organizationAccess=scopeHeader===null||scopeHeader===undefined?"unknown":scopeHeader.split(",").some(s=>["read:org","write:org","admin:org"].includes(s.trim()))?"granted":"restricted";
+ console.info("[graph] Membership lookup",JSON.stringify({membershipStatus:members?.status,orgStatus:userOrgs?.status,organizationAccess,count:organizations?.length??null}));
  const orgResult=orgGraph?.ok?await orgGraph.json().catch(()=>null):null;
  const orgCollection=orgResult?.data?.viewer?.contributionsCollection as Collection|undefined;
  const contributed=new Map<string,GraphOrg>();
@@ -61,7 +66,7 @@ export async function GET(request:NextRequest){
  const overview=profileOverview?.ok?await profileOverview.text().catch(()=> ""):"";
  const achievements=extractAchievements(html+"\n"+overview);
  const snapshot=achievements.length?null:profileAchievementSnapshot(session.login);
- const data:GraphData={followers:profileCount(accountData?.followers)??profileCount(viewer.followers?.totalCount),following:profileCount(accountData?.following)??profileCount(viewer.following?.totalCount),year,years:[...new Set([currentYear,year,...(collection.contributionYears||[])])].sort((a,b)=>b-a),totalContributions:collection.contributionCalendar.totalContributions,totalCommits:collection.totalCommitContributions,totalPullRequests:collection.totalPullRequestContributions,totalIssues:collection.totalIssueContributions,totalReviews:collection.totalPullRequestReviewContributions,days:collection.contributionCalendar.weeks.flatMap(w=>w.contributionDays),organizations,contributingOrganizations:orgCollection?[...contributed.values()]:null,highlights,planAvailable:typeof plan==="string",achievementSource:achievements.length?"github":snapshot?"profile-snapshot":undefined,achievements:achievements.length?achievements:snapshot,profileUrl,syncedAt:new Date().toISOString()};
+ const data:GraphData={followers:profileCount(accountData?.followers)??profileCount(viewer.followers?.totalCount),following:profileCount(accountData?.following)??profileCount(viewer.following?.totalCount),year,years:[...new Set([currentYear,year,...(collection.contributionYears||[])])].sort((a,b)=>b-a),totalContributions:collection.contributionCalendar.totalContributions,totalCommits:collection.totalCommitContributions,totalPullRequests:collection.totalPullRequestContributions,totalIssues:collection.totalIssueContributions,totalReviews:collection.totalPullRequestReviewContributions,days:collection.contributionCalendar.weeks.flatMap(w=>w.contributionDays),organizations,organizationAccess,contributingOrganizations:orgCollection?[...contributed.values()]:null,highlights,planAvailable:typeof plan==="string",achievementSource:achievements.length?"github":snapshot?"profile-snapshot":undefined,achievements:achievements.length?achievements:snapshot,profileUrl,syncedAt:new Date().toISOString()};
  return NextResponse.json(data,{headers:{"Cache-Control":"private, no-store"}});
  }catch{return NextResponse.json({error:"Could not load GitHub activity. Try refreshing the graph."},{status:502});}
 }
