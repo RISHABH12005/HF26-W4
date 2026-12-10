@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, FolderGit2, Github, LoaderCircle } from "lucide-react";
+import Image from "next/image";
+import { AlertCircle, Github, LoaderCircle } from "lucide-react";
 
 const AUTH_ERRORS: Record<string, string> = {
   oauth_not_configured: "GitHub sign-in is not fully configured on the server. Please contact the app administrator.",
@@ -26,9 +27,7 @@ export default function LoginPage({ initialAuthError = "" }: { initialAuthError?
     <main className="relative flex min-h-[100dvh] items-center justify-center bg-[#0d1117] px-4 py-8 text-[#e6edf3] sm:px-6">
       <div aria-hidden="true" className="pointer-events-none absolute inset-0" style={{backgroundImage:"radial-gradient(ellipse at 50% 0%, rgba(137,87,229,.10), transparent 65%)"}} />
       <section aria-labelledby="login-title" className="relative w-full max-w-[400px] rounded-2xl border border-[#30363d] bg-[#10151d] p-6 text-center shadow-[0_20px_70px_rgba(0,0,0,.28)] sm:p-9">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#8957e5]/40 bg-[#8957e5]/15 text-[#d2a8ff]">
-          <FolderGit2 size={29} aria-hidden="true" />
-        </div>
+        <Image src="/repopilot-logo.webp" width={72} height={72} alt="" priority className="mx-auto h-[72px] w-[72px] rounded-2xl object-cover"/>
         <p className="mt-4 text-2xl font-bold tracking-tight text-[#f0f6fc]">RepoPilot<span className="text-[#a371f7]">.</span></p>
         <p className="mt-1 text-sm text-[#8b949e]">Your GitHub workspace</p>
         <div className="my-6 border-t border-[#30363d]" />
