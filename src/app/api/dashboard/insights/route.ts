@@ -32,7 +32,7 @@ export async function GET(request:NextRequest){
  const variables={from:new Date(Date.UTC(year,0,1)).toISOString(),to:(year===currentYear?now:new Date(Date.UTC(year,11,31,23,59,59))).toISOString()};
  const profileUrl="https://github.com/"+encodeURIComponent(session.login);
  const publicProfile=(url:string)=>fetch(url,{headers:{"User-Agent":"RepoPilot",Accept:"text/html"},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10000)}).catch(()=>null);
- const [graph,members,profile,account,orgGraph,profileOverview,userOrgs]=await Promise.all([
+ const [graph,members,profile,account,orgGraph,profileOverview,userOrgs,publicOrgs]=await Promise.all([
  fetch("https://api.github.com/graphql",{...opts,method:"POST",body:JSON.stringify({query,variables})}),
  fetch("https://api.github.com/user/memberships/orgs?state=active&per_page=100",opts).catch(()=>null),
  publicProfile(profileUrl+"?tab=achievements"),
@@ -40,6 +40,7 @@ export async function GET(request:NextRequest){
  fetch("https://api.github.com/graphql",{...opts,method:"POST",body:JSON.stringify({query:orgQuery,variables})}).catch(()=>null),
  publicProfile(profileUrl),
  fetch("https://api.github.com/user/orgs?per_page=100",opts).catch(()=>null),
+ fetch("https://api.github.com/users/"+encodeURIComponent(session.login)+"/orgs?per_page=100",{headers:{Accept:"application/vnd.github+json","User-Agent":"RepoPilot"},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10000)}).catch(()=>null),
  ]);
  if(!graph.ok)return NextResponse.json({error:graph.status===401?"GitHub authorization expired. Sign in again.":"GitHub analytics are temporarily unavailable."},{status:graph.status===401?401:502});
  const result=await graph.json() as {data?:{viewer?:Viewer};errors?:unknown[]};
@@ -47,10 +48,13 @@ export async function GET(request:NextRequest){
  if(!viewer||!collection?.contributionCalendar)return NextResponse.json({error:"GitHub did not return contribution history."},{status:502});
  const memberRows=members?.ok?await members.json().catch(()=>null):null;
  const orgRows=userOrgs?.ok?await userOrgs.json().catch(()=>null):null;
- const organizations=mergeMembershipOrganizations(memberRows,orgRows);
+ const publicRows=publicOrgs?.ok?await publicOrgs.json().catch(()=>null):null;
+ const authenticatedOrganizations=mergeMembershipOrganizations(memberRows,orgRows);
+ const organizations=mergeMembershipOrganizations(memberRows,Array.isArray(orgRows)||Array.isArray(publicRows)?[...(Array.isArray(orgRows)?orgRows:[]),...(Array.isArray(publicRows)?publicRows:[])]:null);
+ const publicMembershipFallback=(organizations?.length??0)>(authenticatedOrganizations?.length??0);
  const scopeHeader=members?.headers.get("x-oauth-scopes")??userOrgs?.headers.get("x-oauth-scopes");
  const organizationAccess=scopeHeader===null||scopeHeader===undefined?"unknown":scopeHeader.split(",").some(s=>["read:org","write:org","admin:org"].includes(s.trim()))?"granted":"restricted";
- console.info("[graph] Membership lookup",JSON.stringify({membershipStatus:members?.status,orgStatus:userOrgs?.status,organizationAccess,count:organizations?.length??null}));
+ console.info("[graph] Membership lookup",JSON.stringify({membershipStatus:members?.status,orgStatus:userOrgs?.status,organizationAccess,publicStatus:publicOrgs?.status,publicMembershipFallback,count:organizations?.length??null}));
  const orgResult=orgGraph?.ok?await orgGraph.json().catch(()=>null):null;
  const orgCollection=orgResult?.data?.viewer?.contributionsCollection as Collection|undefined;
  const contributed=new Map<string,GraphOrg>();
