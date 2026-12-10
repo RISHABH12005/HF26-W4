@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 // Only transient inference failures are eligible for smaller batches or evidence-only recovery.
 function transientInference(error: unknown) {
   const failure=providerError(error);
-  return [502,504].includes(failure.status) && !failure.category || failure.category==="unavailable" && [502,503,504,500].includes(failure.upstreamStatus??failure.status);
+  return failure.category==="timeout" || [502,504].includes(failure.status) && !failure.category || failure.category==="unavailable" && [502,503,504,500].includes(failure.upstreamStatus??failure.status);
 }
 type InputRepository={id:number;fullName:string;status?:string};
 export async function POST(request:NextRequest) {
@@ -46,7 +46,7 @@ export async function POST(request:NextRequest) {
           return true;
         }
         return false;
-      },[4096]);
+      },[connection.provider==="openrouter"?2048:4096]);
     stage="save";
     const aiUsage=body.finalBatch!==false?await incrementWorkspaceAiUsage(session.login,"organization").catch(()=>undefined):undefined;
     console.info("[ai-organize] Batch complete",JSON.stringify({count:projects.length,elapsedMs:Date.now()-started}));

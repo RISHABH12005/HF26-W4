@@ -704,7 +704,7 @@ export default function RepoPilotDashboard() {
       const signature=portfolioSignature(repositories,provider+":"+model);
       const checkpoint=readDevice<PortfolioCheckpoint|null>(username,checkpointKind,null);
       const initial=restorePortfolio(checkpoint,signature,repositories);
-      const projects=await runPortfolio(repositories,local?2:PORTFOLIO_BATCH_SIZE,initial,async(batch,final)=>{
+      const projects=await runPortfolio(repositories,local?2:provider==="openrouter"?Math.min(2,PORTFOLIO_BATCH_SIZE):PORTFOLIO_BATCH_SIZE,initial,async(batch,final)=>{
         if(local)return deviceOrganize(model,batch);
         const response=await fetch("/api/ai/organize-repositories",{
           method:"POST",headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(95000),

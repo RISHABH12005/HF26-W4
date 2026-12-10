@@ -28,16 +28,17 @@ export function providerError(error: unknown) {
 async function call(provider: Provider, key: string, path: string, body?: unknown, fetcher: typeof fetch = fetch, timeoutMs=90000): Promise<Json> {
   const auth: Record<string,string> = provider === "anthropic" ? { "x-api-key": key, "anthropic-version": "2023-06-01" }
     : provider === "gemini" ? { "x-goog-api-key": key } : { Authorization: `Bearer ${key}` };
+  const signal = AbortSignal.timeout(body === undefined ? 10000 : timeoutMs);
   let response: Response;
   try {
     response = await fetcher(bases[provider] + path, {
       method: body === undefined ? "GET" : "POST",
       headers: { ...auth, Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(body === undefined ? 10000 : timeoutMs),
+      redirect: "error", cache: "no-store", signal,
     });
   } catch (error) {
-    if (error instanceof Error && error.name === "TimeoutError") throw new ProviderError(504, "The AI provider took too long to respond. Try a shorter question or another model.");
+    if (signal.aborted || (error instanceof Error && error.name === "TimeoutError")) throw new ProviderError(504, "The AI provider took too long to respond. Try a shorter question or another model.");
     throw new ProviderError(502, "Could not reach the AI provider. Try again.");
   }
   if (!response.ok) {
@@ -84,7 +85,7 @@ async function call(provider: Provider, key: string, path: string, body?: unknow
       : status === 429 ? name + " quota or rate limit reached. Try again later."
       : name + " is temporarily unavailable.", status, status === 429 ? "rate-limit" : status === 402 ? "billing" : "unavailable");
   }
-  try { return record(await response.json()); } catch { throw new ProviderError(502, "Provider returned an invalid response."); }
+  try { return record(await response.json()); } catch (error) { if(signal.aborted || (error instanceof Error && ["TimeoutError","AbortError"].includes(error.name))) throw new ProviderError(504,"The AI provider timed out while returning its response.",undefined,"timeout"); throw new ProviderError(502, "Provider returned an invalid response."); }
 }
 export async function verifyProvider(provider: Provider, key: string, fetcher: typeof fetch = fetch) {
   // Ollama and OpenRouter catalogs are public. Verify those keys at authenticated account endpoints.
