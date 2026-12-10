@@ -12,11 +12,11 @@ RepoPilot helps developers understand the health of their repositories without m
 
 Key features include:
 
-- **GitHub Integration:** Connect your GitHub account and import repositories.
+- **GitHub Integration:** Sign in with GitHub OAuth, synchronize authorized repositories, and access the connected account's profile from Settings.
 - **Repository Assessment:** A deterministic engineering health check using GitHub evidence; does not require an AI key or consume AI tokens.
 - **AI-Powered Summaries:** Generate understandable project overviews, identify risks and receive recommended next steps.
-- **Project Management:** Organize repositories by status, including In Progress, Needs Attention, Completed and On Hold.
-- **Actionable Insights:** Highlight failed workflows, maintenance concerns and other important signals.
+- **Project Management:** Organize repositories manually or with AI suggestions, using Not assessed, Needs review, In progress, Needs attention, Completed and On hold.
+- **Actionable Insights:** Highlight failed workflows, maintenance concerns and other important signals; explore contribution activity, monthly trends, followers, following, organization memberships, achievements and primary programming-language distribution in Graph.
 
 I interpreted the Ghost in the Machine theme as giving developers an intelligent assistant that works behind the scenes, examining repository activity and bringing hidden problems to their attention.
 
@@ -39,16 +39,18 @@ I built RepoPilot using a modern web application stack:
 - **Tailwind CSS** for responsive styling.
 - **Supabase PostgreSQL** for per-account workspace state, connected server-side through the Session Pooler.
 - **GitHub API and GraphQL API** for repository information, contributions, issues, pull requests and workflow activity.
-- **Personal AI provider APIs** for AI-powered repository analysis.
-- **Gemma 4 (31B)** as the model used for generating repository summaries in the demonstrated configuration.
+- **Personal AI provider APIs** for repository summaries, AI organization and repository-aware AI Talk.
+- **Verified user-selected text models** through supported cloud providers or local Ollama, rather than a fixed application-wide model.
 
 **Assess** checks dependency security alerts, latest sampled default-branch workflow results, deployment records, recognized test and documentation paths, architecture/configuration indicators, issues, PR review requests, activity, and releases. Results are marked Attention, Review, Observed, or Unknown with links and next steps. High/critical alerts, recent unsuccessful CI, or failed production deployments take precedence in the recommended status; open review/issue signals and recent activity follow. Archived repositories are suggested On hold. Completion is never inferred. Missing permissions or incomplete trees are not treated as passing checks. Applying a suggestion is optional, and assessment results are saved in the selected workspace. The check reads GitHub records and file paths, not source file contents, and never sends them to an AI provider or executes repository code.
 
 AI Summary collects default-branch file-tree evidence, up to eight eligible file excerpts, recent issues, pull requests, commits, workflow runs, releases, deployments and accessible Dependabot alerts. The report reviews ten engineering dimensions: requirements/SDLC, architecture, maintainability, testing, CI/CD, security, documentation, configuration/release management, progress/technical debt, and risks/next steps.
 
-AI organized uses the same evidence pipeline for every repository in small batches, with up to four eligible file excerpts per repository. It provides status, priority, evidence-based reason, confidence and coverage. Observed high/critical alerts and failed default-branch CI or production deployments override speculative model recommendations. Manual statuses are only changed when you apply suggestions.
+AI organized uses the same evidence pipeline for every repository in small batches, with up to four eligible file excerpts per repository. It provides status, priority, evidence-based reason, confidence and coverage. Observed high/critical alerts and failed default-branch CI or production deployments override speculative model recommendations. Manual statuses are only changed when you apply suggestions. API organization starts with smaller batches for OpenRouter and reduces batch size on eligible transient inference failures. Completed batch checkpoints are retained in account- and mode-scoped browser storage for retry when the repository snapshot and model are unchanged. When a single repository encounters an eligible transient inference failure, the application can return a labeled evidence-only suggestion instead of inventing an AI result. Authentication, billing and provider policy failures are not silently bypassed.
 
 Analysis is read-only and bounded: it does not execute code or tests, inspect every file, or certify security. Missing data is reported as unavailable. API mode requires confirmation before sending sampled code and activity to the chosen AI provider; obvious credentials and sensitive paths are excluded, but this is not a comprehensive secret scan. Use local mode to keep inference on the device.
+
+The Graph page includes a contribution calendar, yearly activity overview, monthly activity, followers and following, contributed organizations, organization memberships, highlights, achievements and a programming-language distribution based on each synchronized repository's primary language (not source-code bytes or lines). Graph refreshes automatically while visible. Organization visibility depends on GitHub OAuth access and public membership records; achievements may use previously observed account-specific data when live retrieval is unavailable. The responsive workspace includes hover-expanded desktop navigation, a mobile navigation drawer and a streamlined GitHub sign-in page.
 
 This makes the analysis focused on repository activity, maintenance and project health.
 
@@ -82,7 +84,7 @@ Set `SUPABASE_DATABASE_URL` in the Render environment to the Supabase PostgreSQL
 
 ## Personal AI provider keys
 
-RepoPilot uses **Bring Your Own Key (BYOK)** for all AI features. Sign in with GitHub, open Settings, choose an AI provider, and enter your own provider API key. The app validates it before saving; test and select a text model to enable AI features. Replace or remove the key at any time; it is never displayed again. Your provider limits and charges apply. AI is unavailable without a personal key; there is no shared-key fallback.
+RepoPilot uses **Bring Your Own Key (BYOK)** for cloud AI features and supports local Ollama inference without a cloud provider key. Sign in with GitHub, open Settings, choose an AI provider, and enter your own provider API key. The app validates it before saving; test and select a text model to enable AI features. Replace or remove the key at any time; it is never displayed again. Your provider limits and charges apply. Cloud AI is unavailable without a personal key; there is no shared-key fallback. Local-device inference is configured separately.
 
 ### Production setup
 
