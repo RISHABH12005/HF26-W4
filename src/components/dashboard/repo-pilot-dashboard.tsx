@@ -2,6 +2,8 @@
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import Image from "next/image";
+import { githubImageUrl } from "@/lib/ui/github-graph";
 import {
   AlertCircle, BarChart3, ArrowDown, ArrowLeft, BookOpen, Bot, Check, CheckCircle2, ChevronDown, ChevronRight, Copy,
   CircleDot, Clock3, ExternalLink, FolderGit2,
@@ -26,6 +28,13 @@ type AiRepositorySummary = { summary: string; model: string; generatedAt: string
 type AiProjectSuggestion = { id: number; status: ProjectStatus; priority: number; reason: string; confidence?: string; coverage?: string; source?: "ai" | "evidence-only" };
 type AiOrganization = { projects: AiProjectSuggestion[]; model: string; generatedAt: string; analysisVersion?: string };
 type RepositoryAssessment = { status: ProjectStatus; confidence: string; assessedAt: string; evidence: Array<{ kind: string; detail: string; url?: string; observedAt?: string; label?: string; state?: CheckState; action?: string }>; limitations?: string[]; healthVersion?: string; repositoryId?: number; error?: string };
+function GithubProfileAvatar({login,avatarUrl}:{login:string;avatarUrl?:string|null}) {
+  const url=githubImageUrl(avatarUrl,"avatar");
+  const [failed,setFailed]=useState<string|null>(null);
+  return <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#30363d] bg-[#21262d] text-sm font-bold text-[#c9d1d9]">
+    {url&&failed!==url?<Image unoptimized src={url} alt={login+" GitHub profile image"} width={40} height={40} referrerPolicy="no-referrer" onError={()=>setFailed(url)} className="h-full w-full object-cover"/>:login.slice(0,2).toUpperCase()}
+  </span>;
+}
 const STATUS_OPTIONS: ProjectStatus[] = ["Not assessed", "Needs review", "In progress", "Needs attention", "Completed", "On hold"];
 const STATUS_STYLES: Record<ProjectStatus, string> = {
   "Not assessed": "border-[#6e7681]/60 bg-[#6e7681]/10 text-[#aab2bd]",
@@ -1312,7 +1321,7 @@ export default function RepoPilotDashboard() {
                   <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${githubUser?"border-[#238636]/40 bg-[#238636]/10 text-[#3fb950]":"border-[#30363d] text-[#8b949e]"}`}>{githubUser?<CheckCircle2 size={12}/>:<CircleDot size={12}/>} {githubUser?"Connected":"Not connected"}</span>
                 </div>
                 {githubUser?<div className="mt-4 rounded-lg border border-[#30363d] bg-[#161b22] p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-2.5"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#21262d] text-sm font-bold text-[#c9d1d9]">{githubUser.login.slice(0,2).toUpperCase()}</span><div className="min-w-0"><p className="break-all text-sm font-semibold text-[#e6edf3]">@{githubUser.login}</p><a href={`https://github.com/${githubUser.login}`} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 text-xs text-[#79c0ff] hover:underline">View profile <ExternalLink size={11}/></a></div></div><div className="text-xs text-[#8b949e]"><p className="font-semibold tabular-nums text-[#c9d1d9]">{repositories.length.toLocaleString()} repositories</p><p className="mt-1">{lastSynced?`Synced ${lastSynced}`:"Waiting for sync"}</p></div></div>
+                  <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-2.5"><GithubProfileAvatar login={githubUser.login} avatarUrl={githubUser.avatarUrl}/><div className="min-w-0"><p className="break-all text-sm font-semibold text-[#e6edf3]">@{githubUser.login}</p><a href={`https://github.com/${githubUser.login}`} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 text-xs text-[#79c0ff] hover:underline">View profile <ExternalLink size={11}/></a></div></div><div className="text-xs text-[#8b949e]"><p className="font-semibold tabular-nums text-[#c9d1d9]">{repositories.length.toLocaleString()} repositories</p><p className="mt-1">{lastSynced?`Synced ${lastSynced}`:"Waiting for sync"}</p></div></div>
                 </div>:<p className="mt-4 text-sm text-[#8b949e]">Connect your GitHub account to import repositories.</p>}
                 <div className="mt-4 flex flex-wrap gap-2">
                   {githubUser?<><button type="button" onClick={()=>void importRepositories()} disabled={loading||signingOut||workspaceClearing} className="inline-flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-[#1f6feb]/50 bg-[#1f6feb]/10 px-3 text-sm font-medium text-[#79c0ff] transition hover:bg-[#1f6feb]/20 disabled:cursor-wait disabled:opacity-50 sm:flex-none"><RefreshCw size={15} className={loading?"animate-spin":""}/>{loading?"Syncing…":"Sync GitHub"}</button>
