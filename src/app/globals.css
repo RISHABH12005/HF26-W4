@@ -137,13 +137,30 @@ textarea,
     padding-left: var(--sidebar-width);
     transition: padding-left 200ms ease;
   }
-  .workspace-sidebar[data-collapsed="true"] .workspace-sidebar-label { display: none; }
+
   /* Keep icon positions anchored throughout the width animation instead of
      recentering them in the still-expanding/collapsing rail. */
   .workspace-sidebar-inner { overflow-x: hidden; }
   .workspace-brand { padding-inline: 3px; }
   .workspace-nav-item { padding-inline: 14px; }
   .workspace-account { padding-inline: 7px; }
+}
+/* On pointer-capable desktops, reserve only the compact rail until hover.
+   Keyboard focus expands it too; touchscreen desktops keep full navigation. */
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .workspace-sidebar { width: var(--sidebar-rail-width); }
+  .workspace-sidebar:hover,
+  .workspace-sidebar:has(:focus-visible) { width: var(--sidebar-width); }
+  .workspace-main { padding-left: var(--sidebar-rail-width); }
+  .workspace-sidebar:hover ~ .workspace-main,
+  .workspace-sidebar:has(:focus-visible) ~ .workspace-main { padding-left: var(--sidebar-width); }
+  .workspace-sidebar-label { opacity: 0; visibility: hidden; white-space: nowrap; }
+  .workspace-sidebar:hover .workspace-sidebar-label,
+  .workspace-sidebar:has(:focus-visible) .workspace-sidebar-label {
+    opacity: 1;
+    visibility: visible;
+  }
+  .workspace-sidebar .workspace-nav-item { white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .workspace-sidebar, .workspace-sidebar[data-open="true"], .workspace-main {

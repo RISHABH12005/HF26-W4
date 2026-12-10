@@ -329,9 +329,6 @@ export default function RepoPilotDashboard() {
   const [organizing, setOrganizing] = useState(false);
   const [organizationProgress, setOrganizationProgress] = useState({done:0,total:0});
   const [organizationError, setOrganizationError] = useState("");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  useEffect(()=>{const mq=window.matchMedia("(min-width: 1024px) and (max-width: 1399px)");const sync=()=>setSidebarCollapsed(mq.matches);sync();mq.addEventListener("change",sync);return()=>mq.removeEventListener("change",sync);},[]);
-  const sidebarWidth=sidebarCollapsed?SIDEBAR_WIDTH.collapsed:SIDEBAR_WIDTH.expanded;
   const mobileMenuTriggerRef=useRef<HTMLButtonElement>(null);
   const mobileMenuCloseRef=useRef<HTMLButtonElement>(null);
   const sidebarRef=useRef<HTMLElement>(null);
@@ -1052,9 +1049,9 @@ export default function RepoPilotDashboard() {
 
 
   return (
-    <div style={{"--sidebar-width":`${sidebarWidth}px`} as React.CSSProperties} className="min-h-screen bg-[#0d1117] text-[#e6edf3]">
+    <div style={{"--sidebar-width":`${SIDEBAR_WIDTH.expanded}px`,"--sidebar-rail-width":`${SIDEBAR_WIDTH.collapsed}px`} as React.CSSProperties} className="min-h-screen bg-[#0d1117] text-[#e6edf3]">
       {mobileMenuOpen&&<button type="button" tabIndex={-1} aria-label="Close navigation" className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={closeMobileMenu}/>}
-      <aside ref={sidebarRef} id="workspace-sidebar" aria-label="Workspace navigation" role={mobileMenuOpen?"dialog":undefined} aria-modal={mobileMenuOpen?true:undefined} data-open={mobileMenuOpen} data-collapsed={sidebarCollapsed} className="workspace-sidebar fixed inset-y-0 left-0 z-40 flex h-[100dvh] flex-col border-r border-[#30363d] bg-[#10151d]">
+      <aside ref={sidebarRef} id="workspace-sidebar" aria-label="Workspace navigation" role={mobileMenuOpen?"dialog":undefined} aria-modal={mobileMenuOpen?true:undefined} data-open={mobileMenuOpen} className="workspace-sidebar fixed inset-y-0 left-0 z-40 flex h-[100dvh] flex-col border-r border-[#30363d] bg-[#10151d]">
         <div className="workspace-sidebar-inner flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3 py-4">
           <div className="workspace-brand flex min-w-0 items-center gap-3 rounded-xl px-2 py-2">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#8957e5]/40 bg-[#8957e5]/15 text-[#d2a8ff]"><FolderGit2 size={23}/></span>
