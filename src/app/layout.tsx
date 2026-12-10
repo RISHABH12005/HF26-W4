@@ -5,7 +5,7 @@ import BrowserProtection from "@/components/security/browser-protection";
 export const viewport: Viewport = { interactiveWidget: "resizes-content" };
 
 export const metadata: Metadata = {
-  title: "RepoPilot — Your GitHub command center",
+  title: "RepoPilot",
   description:
     "Understand your repositories, remember unfinished work, and decide what to build next with RepoPilot.",
 };
