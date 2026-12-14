@@ -1,32 +1,80 @@
 name: Record verified Render production deployment
 on:
-  push:
-    branches: [deployment-record]
-    paths: ['.github/workflows/record-render-production.yml']
+  workflow_run:
+    workflows: ["CI and security"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
 permissions:
+  contents: read
+  actions: read
   deployments: write
+concurrency:
+  group: render-production-report
+  cancel-in-progress: true
 jobs:
   record:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     env:
       GH_TOKEN: ${{ github.token }}
-      DEPLOYED_SHA: c71806845365b04ec56f4f3b9a523b5327f84b7c
+      EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       LIVE_URL: https://repopilot-9tal.onrender.com
-      RENDER_DEPLOY_URL: https://dashboard.render.com/web/srv-dbga9g142hec73e2cpgg/deploys/dep-dcbi81jm8hqs73d5j2fg
+      RENDER_DASHBOARD_URL: https://dashboard.render.com/web/srv-dbga9g142hec73e2cpgg
     steps:
-      - name: Register the verified Render deployment
+      - name: Verify the latest main commit and successful CI
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$main_sha" != "$EXPECTED_SHA" ]]; then
+            echo "This run is superseded by a newer main commit."
+            exit 1
+          fi
+          count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" -f head_sha="$EXPECTED_SHA" -f branch=main -f event=push -f status=success --jq '.total_count')
+          [[ "$count" -gt 0 ]]
+      - name: Wait for the exact revision to serve production traffic
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 24); do
+            main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+            if [[ "$main_sha" != "$EXPECTED_SHA" ]]; then
+              echo "Newer main commit detected; not reporting a stale deployment."
+              exit 1
+            fi
+            actual=$(curl --silent --show-error --fail --connect-timeout 5 --max-time 15 "$LIVE_URL/api/deployment" | jq -er '.commit' || true)
+            if [[ "$actual" == "$EXPECTED_SHA" ]]; then
+              echo "Production revision verified."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Expected revision was not confirmed live; no successful deployment will be recorded."
+          exit 1
+      - name: Register the verified production deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          [[ "$main_sha" == "$EXPECTED_SHA" ]]
+          actual=$(curl --silent --show-error --fail --connect-timeout 5 --max-time 15 "$LIVE_URL/api/deployment" | jq -er '.commit')
+          [[ "$actual" == "$EXPECTED_SHA" ]]
           api="repos/$GITHUB_REPOSITORY/deployments"
-          deployment_id=$(gh api --method GET "$api" -f sha="$DEPLOYED_SHA" --jq '[.[] | select((.environment | ascii_downcase) == "production")][0].id // empty')
+          deployment_id=$(gh api --method GET "$api" -f sha="$EXPECTED_SHA" --jq '[.[] | select((.environment | ascii_downcase) == "production")][0].id // empty')
           if [[ -z "$deployment_id" ]]; then
-            deployment_id=$(jq -n --arg sha "$DEPLOYED_SHA" '{
+            deployment_id=$(jq -n --arg sha "$EXPECTED_SHA" '{
               ref: $sha, environment: "Production", production_environment: true,
-              auto_merge: false, required_contexts: [], description: "Verified Render production deployment"
+              auto_merge: false, required_contexts: [], description: "Verified Render production revision"
             }' | gh api --method POST "$api" --input - --jq .id)
           fi
-          jq -n --arg url "$LIVE_URL" --arg log "$RENDER_DEPLOY_URL" '{
-            state: "success", environment_url: $url, log_url: $log, auto_inactive: false
+          latest=$(gh api "$api/$deployment_id/statuses" --jq '.[0].state // empty')
+          if [[ "$latest" == "success" ]]; then
+            echo "This production revision already has a successful deployment record."
+            exit 0
+          fi
+          jq -n --arg url "$LIVE_URL" --arg log "$RENDER_DASHBOARD_URL" '{
+            state: "success", environment_url: $url, log_url: $log, auto_inactive: true
           }' | gh api --method POST "$api/$deployment_id/statuses" --input - --jq '{state, environment, environment_url}'
